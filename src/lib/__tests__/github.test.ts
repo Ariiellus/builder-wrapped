@@ -468,6 +468,23 @@ describe("/api/wrapped route", () => {
     expect(emptyRes.status).toBe(400);
   });
 
+  it.each([
+    [429, { "retry-after": "120", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "120"],
+    [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "Tue, 01 Jan 2030 00:00:00 GMT"],
+    [429, {}, null],
+  ] as const)("preserves available GitHub retry timing for upstream status %i", async (status, headers, retryAfter) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "API rate limit exceeded" }, status, headers)));
+
+    const res = await POST(new Request("http://localhost/api/wrapped", {
+      method: "POST",
+      body: JSON.stringify({ usernames: ["alice"], year: 2025, language: "en" }),
+    }));
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe(retryAfter);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it("POST returns validated WrappedApiResponse and sets private cache headers for user tokens", async () => {
     vi.stubGlobal(
       "fetch",
