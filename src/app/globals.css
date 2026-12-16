@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("/fonts/bricolage-grotesque.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bw-paper: #f6f5ef;
+  --bw-black: #15151a;
+  --bw-ink: #1b182c;
+  --bw-violet: #5a2bde;
+  --bw-lilac: #cabaff;
+  --bw-lime: #d4fc51;
+  --bw-mint: #a9eed0;
+}
+
+body {
+  font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
+}
