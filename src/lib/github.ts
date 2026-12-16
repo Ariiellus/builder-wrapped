@@ -422,8 +422,8 @@ function buildCoverageNote(params: {
 
   if (incomplete) {
     parts.push(language === "en"
-      ? "GitHub couldn’t load some activity. These numbers may be incomplete."
-      : "GitHub no pudo cargar parte de la actividad. Estas cifras pueden estar incompletas.");
+      ? "Some GitHub activity could not be scanned."
+      : "No se pudo consultar toda la actividad de GitHub.");
   }
 
   return parts.length > 0 ? parts.join(" ") : undefined;

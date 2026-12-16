@@ -114,6 +114,7 @@ async function handleWrappedRequest(
       evidence.coverageNote,
       effectiveReq.language,
     );
+
     const payload: WrappedApiResponse = { script, evidence, warnings };
     return NextResponse.json(payload, { headers: authHeaders });
   } catch (error) {

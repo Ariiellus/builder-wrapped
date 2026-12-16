@@ -553,15 +553,17 @@ describe("fetchGitHubEvidence", () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input));
       if (pathname === "/users/alice") return jsonResponse(makeUser("alice"));
-      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha")]);
+      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha"), makeRepo("alice", "beta")]);
+      if (pathname === "/repos/alice/alpha/commits") return jsonResponse([]);
       return jsonResponse({}, 503);
     });
     const req = { usernames: ["alice"], year: 2025, language: "en" as const };
     const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(evidence.upstreamIncomplete).toBe(true);
     expect(evidence.coverageNote).toContain("Some GitHub activity could not be scanned");
     fetchImpl.mockClear();
     await fetchGitHubEvidence(req, { fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(runtimeCache.set).not.toHaveBeenCalled();
   });
 
@@ -657,7 +659,7 @@ describe("/api/wrapped route", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
     const { script, warnings } = await res.json();
-    expect(warnings).toContain("GitHub couldn’t load some activity. These numbers may be incomplete.");
+    expect(warnings).toContain("Some GitHub activity could not be scanned.");
     expect(script.scenes[0].headline).toBe("Commit history is incomplete");
   });
 
