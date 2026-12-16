@@ -132,13 +132,16 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
           const parsedDate = retry ? Date.parse(retry) : NaN;
           const retryAt = Number.isFinite(seconds) ? Date.now() + Math.max(1, seconds) * 1000 : Number.isFinite(parsedDate) ? Math.max(Date.now() + 1000, parsedDate) : Date.now() + 60000;
           setFailure({ kind: "rate-limit", message: es ? "GitHub necesita una pausa. Conservamos tus usernames para que no empieces de nuevo." : "GitHub needs a breather. Your usernames are safe, so you won’t need to start over.", retryAt });
+        } else if (response.status === 400 && body?.code === "INVALID_REQUEST" && typeof body.error === "string") {
+          setFailure({ kind: "error", message: body.error });
         } else {
           setFailure({ kind: "error", message: response.status === 401 ? (es ? "La conexión con GitHub ya no es válida. Desconecta y vuelve a conectar GitHub, o continúa con datos públicos." : "Your GitHub connection is no longer valid. Disconnect and reconnect GitHub, or continue with public data.") : response.status === 404 ? (es ? "No encontramos uno de esos perfiles. Revisa los usernames y vuelve a intentarlo." : "We couldn’t find one of those profiles. Check the usernames and try again.") : response.status === 422 ? (es ? "No hay suficiente actividad pública para este año. Prueba otro año o username." : "There isn’t enough public activity for this year. Try another year or username.") : (es ? "No pudimos completar tu Wrapped. Revisa tu conexión y vuelve a intentarlo." : "We couldn’t finish your Wrapped. Check your connection and try again.") });
         }
         return;
       }
       if (!body || !body.script || !body.evidence || !Array.isArray(body.warnings)) throw new Error("Invalid response");
-      onComplete?.(body as WrappedApiResponse, request);
+      const wrapped = body as WrappedApiResponse;
+      onComplete?.(wrapped, { ...request, usernames: wrapped.evidence.users.map((user) => user.login) });
     } catch {
       if (controller.signal.aborted && !timedOut) return;
       setFailure({ kind: "error", message: timedOut ? (es ? "Está tardando más de lo esperado. Tus datos siguen aquí; inténtalo de nuevo." : "This is taking longer than expected. Your inputs are safe; please try again.") : (es ? "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo." : "We couldn’t connect. Check your connection and try again.") });

@@ -536,6 +536,45 @@ describe("/api/wrapped route", () => {
     expect(body.warnings.length).toBeGreaterThan(0);
   });
 
+  it("rejects malformed names in a mixed list and invalid explicit years before calling GitHub", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const future = new Date().getFullYear() + 1;
+    for (const year of ["", "not-a-year", String(future)]) {
+      const res = await GET(new Request(`http://localhost/api/wrapped?users=alice&lang=en&year=${year}`));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining("Choose a year") });
+    }
+    for (const body of [
+      { usernames: ["alice", "bad_name"], year: 2025 },
+      { usernames: ["alice", "bad--name"], year: 2025 },
+      { usernames: ["alice", 42], year: 2025 },
+      { usernames: ["alice"], year: [2025] },
+    ]) {
+      const res = await POST(new Request("http://localhost/api/wrapped", {
+        method: "POST",
+        body: JSON.stringify({ ...body, language: "en" }),
+      }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: "INVALID_REQUEST" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses only resolved accounts in the generated story for a mixed lookup", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice"));
+      if (url.includes("/users/alice/repos")) return jsonResponse([]);
+      return jsonResponse({ message: "Not Found" }, 404);
+    }));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice,misspelled&year=2025&lang=en"));
+    expect(res.status).toBe(200);
+    const { script, warnings } = await res.json();
+    expect(script.creator).not.toContain("misspelled");
+    expect(script.scenes).not.toContainEqual(expect.objectContaining({ kind: "balance" }));
+    expect(warnings).toContain("User(s) not found: misspelled.");
+  });
+
   it("GET validates query params and returns WrappedApiResponse", async () => {
     const missingRes = await GET(new Request("http://localhost/api/wrapped"));
     expect(missingRes.status).toBe(400);

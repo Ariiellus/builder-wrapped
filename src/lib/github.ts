@@ -8,7 +8,7 @@ import type {
 } from "./types";
 
 const GITHUB_API_BASE = "https://api.github.com";
-const USERNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+const USERNAME_REGEX = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
 const MAX_USERNAMES = 10;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
@@ -116,13 +116,17 @@ export function createEmptyMonthlyCounts(): MonthlyCounts {
   return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 }
 
+export function isGitHubUsername(username: unknown): username is string {
+  return typeof username === "string" && USERNAME_REGEX.test(username.trim().replace(/^@/, ""));
+}
+
 export function normalizeUsernames(input: readonly string[]): string[] {
   const seen = new Set<string>();
   const normalized: string[] = [];
 
   for (const raw of input) {
     const cleaned = String(raw).trim().replace(/^@/, "");
-    if (!USERNAME_REGEX.test(cleaned)) {
+    if (!isGitHubUsername(raw)) {
       continue;
     }
     const lower = cleaned.toLowerCase();
@@ -158,8 +162,8 @@ function getCacheKey(
   year: number,
   language: WrappedLanguage,
 ): string {
-  const sorted = [...usernames].map((u) => u.toLowerCase()).sort();
-  return `${year}:${language}:${sorted.join(",")}`;
+  const logins = usernames.map((u) => u.toLowerCase());
+  return `${year}:${language}:${logins.join(",")}`;
 }
 
 function readFromCache(key: string, nowMs: number): GitHubEvidence | null {
