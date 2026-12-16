@@ -565,6 +565,8 @@ export async function fetchGitHubEvidence(
   const repoEntries: GitHubRepoSummary[] = [];
 
   for (const { raw, isPrivate } of repoMap.values()) {
+    const createdYear = parseYearFromIso(raw.created_at);
+    if (createdYear !== null && createdYear > req.year) continue;
     const owner = raw.owner?.login ?? raw.full_name.split("/")[0] ?? "";
     repoEntries.push({
       fullName: raw.full_name,
@@ -591,9 +593,7 @@ export async function fetchGitHubEvidence(
   // 4. Select candidate repos that could have commits in req.year
   const candidateRepos = repoEntries
     .filter((repo) => {
-      const createdYear = parseYearFromIso(repo.createdAt);
       const pushedYear = parseYearFromIso(repo.pushedAt);
-      if (createdYear !== null && createdYear > req.year) return false;
       if (pushedYear !== null && pushedYear < req.year) return false;
       return true;
     })

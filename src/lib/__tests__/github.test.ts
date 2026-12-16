@@ -151,6 +151,11 @@ describe("fetchGitHubEvidence", () => {
             language: "Rust",
             pushed_at: "2025-06-01T00:00:00Z",
           }),
+          makeRepo("alice", "future-repo", {
+            language: "Go",
+            created_at: "2026-01-01T00:00:00Z",
+            pushed_at: "2026-03-01T00:00:00Z",
+          }),
         ]);
       }
       if (urlStr.includes("/repos/alice/alpha/commits")) {
@@ -188,6 +193,10 @@ describe("fetchGitHubEvidence", () => {
     // old-repo should not have been queried for 2025 commits
     const calledUrls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(calledUrls.some((u) => u.includes("old-repo/commits"))).toBe(false);
+    expect(calledUrls.some((u) => u.includes("future-repo/commits"))).toBe(false);
+    expect(evidence.repos.map(({ name }) => name)).toContain("old-repo");
+    expect(evidence.repos.map(({ name }) => name)).not.toContain("future-repo");
+    expect(evidence.languageBreakdown.map(({ language }) => language)).not.toContain("Go");
   });
 
   it("deduplicates shared repos and shared commit SHAs across multiple users", async () => {
