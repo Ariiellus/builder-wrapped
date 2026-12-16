@@ -175,7 +175,8 @@ function getCacheKey(
   expandedBudget: boolean,
 ): string {
   const logins = usernames.map((u) => u.toLowerCase()).sort();
-  return `v2:${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
+  const version = logins.length > 1 ? "v3" : "v2";
+  return `${version}:${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
 }
 
 function orderUserProfiles(users: GitHubUserProfile[], usernames: readonly string[]): void {
@@ -268,6 +269,10 @@ interface RequestResult<T> {
   data: T | null;
   rateLimited: boolean;
   hasNextPage?: boolean;
+}
+
+interface GitHubPullRequestSearch {
+  items: Array<{ repository_url?: string }>;
 }
 
 async function githubGet<T>(
@@ -365,6 +370,55 @@ function getPublicAuthorization(): string | undefined {
   }
 }
 
+async function discoverSharedRepos(
+  users: GitHubUserProfile[],
+  year: number,
+  repoKeys: ReadonlySet<string>,
+  limit: number,
+  authorization: string | undefined,
+  fetchImpl: typeof fetch,
+  metadataState: GitHubClientState,
+): Promise<Array<{ raw: RawGitHubRepo; authors: string[] }>> {
+  const matches = new Map<string, { fullName: string; authors: Set<string>; pullRequests: number }>();
+  const searchState: GitHubClientState = { rateLimited: false, rateLimitRemaining: null, incomplete: false, now: metadataState.now };
+
+  await runWithConcurrency(users, CONCURRENCY_LIMIT, async ({ login }) => {
+    if (searchState.rateLimited) return;
+    const query = `author:${login} is:pr is:merged merged:${year}-01-01..${year}-12-31 is:public`;
+    const result = await githubGet<GitHubPullRequestSearch>(
+      `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=100`,
+      authorization, fetchImpl, searchState,
+    ).catch(() => null);
+    if (!result?.ok || !Array.isArray(result.data?.items)) return;
+    for (const item of result.data.items) {
+      const fullName = item?.repository_url?.match(/^https:\/\/api\.github\.com\/repos\/([\w.-]+\/[\w.-]+)$/)?.[1];
+      if (!fullName) continue;
+      const key = fullName.toLowerCase();
+      if (repoKeys.has(key)) continue;
+      const match = matches.get(key) ?? { fullName, authors: new Set<string>(), pullRequests: 0 };
+      match.authors.add(login);
+      match.pullRequests += 1;
+      matches.set(key, match);
+    }
+  });
+
+  const hints = [...matches.values()]
+    .filter(({ authors }) => authors.size > 1)
+    .sort((a, b) => b.authors.size - a.authors.size ||
+      b.pullRequests - a.pullRequests || a.fullName.localeCompare(b.fullName))
+    .slice(0, limit);
+  const discovered = await Promise.all(hints.map(async ({ fullName, authors }) => {
+    const path = fullName.split("/").map(encodeURIComponent).join("/");
+    const result = await githubGet<RawGitHubRepo>(`/repos/${path}`, authorization, fetchImpl, metadataState)
+      .catch(() => null);
+    const raw = result?.data;
+    return result?.ok && raw?.full_name && raw.private === false && (!raw.visibility || raw.visibility === "public")
+      ? { raw, authors: [...authors].sort() }
+      : null;
+  }));
+  return discovered.filter((entry) => entry !== null);
+}
+
 function buildCoverageNote(params: {
   language: WrappedLanguage;
   privateRepoCount: number;
@@ -374,6 +428,7 @@ function buildCoverageNote(params: {
   truncatedCommitRepos: number;
   scannedRepoCount: number;
   incomplete: boolean;
+  publicTeamScan: boolean;
 }): string | undefined {
   const {
     language,
@@ -384,6 +439,7 @@ function buildCoverageNote(params: {
     truncatedCommitRepos,
     scannedRepoCount,
     incomplete,
+    publicTeamScan,
   } = params;
   const parts: string[] = [];
 
@@ -411,11 +467,19 @@ function buildCoverageNote(params: {
     );
   }
 
+  if (publicTeamScan) {
+    parts.push(
+      language === "en"
+        ? "Public team coverage is partial: we scan owned repositories and look for shared repositories through recent merged pull requests in the selected year."
+        : "La cobertura pública del equipo es parcial: revisamos repositorios propios y buscamos repositorios compartidos mediante pull requests recientes fusionadas en el año seleccionado.",
+    );
+  }
+
   if (skippedCandidateRepos > 0) {
     parts.push(
       language === "en"
-        ? `Commit history scanned for the top ${scannedRepoCount} active repositories (${skippedCandidateRepos} more skipped to stay within API limits).`
-        : `Historial de commits escaneado en los ${scannedRepoCount} repositorios más activos (${skippedCandidateRepos} omitidos para respetar los límites de la API).`,
+        ? `Commit history scanned for ${scannedRepoCount} repositories (${skippedCandidateRepos} more skipped to stay within API limits).`
+        : `Historial de commits escaneado en ${scannedRepoCount} repositorios (${skippedCandidateRepos} omitidos para respetar los límites de la API).`,
     );
   }
   if (truncatedCommitRepos > 0) {
@@ -679,6 +743,20 @@ export async function fetchGitHubEvidence(
     if (state.incomplete) throw upstreamError();
   }
 
+  const publicTeamScan = users.length > 1 && !includePrivate;
+  const sharedRepoAuthors = new Map<string, string[]>();
+  if (publicTeamScan && !state.rateLimited) {
+    const shared = await discoverSharedRepos(
+      users, req.year, new Set(repoMap.keys()), expandedBudget ? 5 : 2, authorization, fetchImpl, state,
+    );
+    for (const { raw, authors } of shared) {
+      const key = raw.full_name.toLowerCase();
+      if (repoMap.has(key)) continue;
+      repoMap.set(key, { raw, isPrivate: false });
+      sharedRepoAuthors.set(key, authors);
+    }
+  }
+
   const repoEntries: GitHubRepoSummary[] = [];
 
   for (const { raw, isPrivate } of repoMap.values()) {
@@ -722,16 +800,26 @@ export async function fetchGitHubEvidence(
       return b.stars - a.stars || a.fullName.localeCompare(b.fullName);
     });
 
-  const maxCandidateRepos = expandedBudget ? 30 : 12;
+  const maxCommitScans = expandedBudget ? 30 : 12;
   const maxCommitPages = expandedBudget ? 5 : 2;
-  const reposToScan = candidateRepos.slice(0, maxCandidateRepos);
+  const singleAuthorLogin = users.length === 1 ? users[0].login : null;
+  const scanPlans: Array<{ repo: GitHubRepoSummary; author: string | null }> = [];
+  const reposToScan: GitHubRepoSummary[] = [];
+  for (const repo of [...candidateRepos].sort((a, b) =>
+    Number(sharedRepoAuthors.has(b.fullName.toLowerCase())) -
+    Number(sharedRepoAuthors.has(a.fullName.toLowerCase())),
+  )) {
+    const authors = sharedRepoAuthors.get(repo.fullName.toLowerCase()) ?? [singleAuthorLogin];
+    if (scanPlans.length + authors.length > maxCommitScans) continue;
+    reposToScan.push(repo);
+    scanPlans.push(...authors.map((author) => ({ repo, author })));
+  }
   const skippedCandidateRepos = Math.max(
     0,
     candidateRepos.length - reposToScan.length,
   );
 
   const requestedLoginSet = new Set(users.map((u) => u.login.toLowerCase()));
-  const singleAuthorLogin = users.length === 1 ? users[0].login : null;
 
   const since = `${req.year}-01-01T00:00:00Z`;
   const until = `${req.year}-12-31T23:59:59Z`;
@@ -739,24 +827,24 @@ export async function fetchGitHubEvidence(
   const seenShas = new Set<string>();
   const activeDays = new Set<string>();
   const globalMonthly = createEmptyMonthlyCounts();
-  let truncatedCommitRepos = 0;
-  let scannedRepoCount = 0;
+  const scannedRepos = new Set<string>();
   let missingCommitData = false;
+  const truncatedCommitRepos = new Set<string>();
   const commitsByRepo = new Map<string, ScannedCommit[]>();
 
   // 5. Fetch yearly/monthly commit activity per candidate repository
-  await runWithConcurrency(reposToScan, CONCURRENCY_LIMIT, async (repo) => {
+  await runWithConcurrency(scanPlans, CONCURRENCY_LIMIT, async ({ repo, author: filterAuthor }) => {
     if (state.rateLimited) return;
     if (state.rateLimitRemaining !== null && state.rateLimitRemaining <= 2) {
       state.rateLimited = true;
       return;
     }
 
-    const author = repo.isPrivate ? authUser?.login : singleAuthorLogin;
+    const author = repo.isPrivate ? authUser?.login : filterAuthor;
     const authorParam = author
       ? `&author=${encodeURIComponent(author)}`
       : "";
-    const commits: ScannedCommit[] = [];
+    const commits = commitsByRepo.get(repo.fullName) ?? [];
     commitsByRepo.set(repo.fullName, commits);
 
     for (let page = 1; page <= maxCommitPages; page += 1) {
@@ -776,14 +864,14 @@ export async function fetchGitHubEvidence(
       );
 
       if (res.status === 409 && !res.rateLimited) {
-        if (page === 1) scannedRepoCount += 1;
+        if (page === 1) scannedRepos.add(repo.fullName);
         break;
       }
       if (!res.ok || !Array.isArray(res.data)) {
         if (!res.rateLimited) missingCommitData = true;
         break;
       }
-      if (page === 1) scannedRepoCount += 1;
+      if (page === 1) scannedRepos.add(repo.fullName);
 
       for (const item of res.data) {
         if (!item?.sha) continue;
@@ -791,6 +879,7 @@ export async function fetchGitHubEvidence(
         if (repo.isPrivate && itemLogin !== authLoginLower) continue;
         const author = repo.isPrivate ? itemLogin : singleAuthorLogin?.toLowerCase() ?? itemLogin;
         if (!author || !requestedLoginSet.has(author)) continue;
+        if (filterAuthor && filterAuthor.toLowerCase() !== author) continue;
 
         const dateStr = item.commit?.author?.date ?? item.commit?.committer?.date;
         if (!dateStr) continue;
@@ -803,12 +892,12 @@ export async function fetchGitHubEvidence(
         break;
       }
       if (page === maxCommitPages) {
-        truncatedCommitRepos += 1;
+        truncatedCommitRepos.add(repo.fullName);
       }
     }
   });
 
-  if (missingCommitData && scannedRepoCount === 0 && !state.rateLimited) throw upstreamError();
+  if (missingCommitData && scannedRepos.size === 0 && !state.rateLimited) throw upstreamError();
   state.incomplete ||= missingCommitData;
 
   for (const repo of reposToScan) {
@@ -869,9 +958,10 @@ export async function fetchGitHubEvidence(
     missingUsers,
     limitedRepoInventory,
     skippedCandidateRepos,
-    truncatedCommitRepos,
-    scannedRepoCount,
+    truncatedCommitRepos: truncatedCommitRepos.size,
+    scannedRepoCount: scannedRepos.size,
     incomplete: state.incomplete,
+    publicTeamScan,
   });
 
   const userCoverage = [

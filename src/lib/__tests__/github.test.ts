@@ -262,6 +262,56 @@ describe("fetchGitHubEvidence", () => {
     expect(evidence.activeDaysEstimate).toBe(3);
   });
 
+  it("finds shared public repos beyond the owners' lists and scans commits for each discovered author", async () => {
+    vi.stubEnv("VERCEL", "1");
+    runtimeCache.get.mockImplementation(async (key) =>
+      key === "v2:2025:en:standard:alice,bob,cara" ? EXAMPLE_EVIDENCE : null,
+    );
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const query = url.searchParams.get("q");
+      if (url.pathname === "/users/alice") return jsonResponse(makeUser("alice"));
+      if (url.pathname.toLowerCase() === "/users/bob") return jsonResponse(makeUser("bob"));
+      if (url.pathname === "/users/cara") return jsonResponse(makeUser("cara"));
+      if (url.pathname.endsWith("/repos")) return jsonResponse([]);
+      if (url.pathname === "/search/issues") {
+        expect(query).toContain("is:pr is:merged merged:2025-01-01..2025-12-31 is:public");
+        if (query?.startsWith("author:alice ")) {
+          return jsonResponse({ items: [
+            { repository_url: "https://api.github.com/repos/org/shared" },
+            { repository_url: "https://api.github.com/repos/org/shared" },
+          ] });
+        }
+        if (query?.startsWith("author:bob ")) {
+          return jsonResponse({ items: [{ repository_url: "https://api.github.com/repos/ORG/SHARED" }] });
+        }
+        return jsonResponse({ items: [{ repository_url: "https://api.github.com/repos/elsewhere/solo" }] });
+      }
+      if (url.pathname.toLowerCase() === "/repos/org/shared") return jsonResponse(makeRepo("org", "shared"));
+      if (url.pathname === "/repos/org/shared/commits") {
+        const author = url.searchParams.get("author");
+        expect(author).toMatch(/^(alice|bob)$/);
+        return jsonResponse([makeCommit(`sha-${author}`, "2025-05-02T00:00:00Z", author)]);
+      }
+      return jsonResponse({ message: "Not Found" }, 404);
+    });
+
+    const evidence = await fetchGitHubEvidence(
+      { usernames: ["alice", "BOB", "cara"], year: 2025, language: "en" },
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+
+    expect(evidence.repos).toMatchObject([
+      { fullName: "org/shared", commitsInYear: 2, commitsByContributor: { alice: 1, bob: 1 } },
+    ]);
+    expect(evidence.totalCommits).toBe(2);
+    expect(evidence.activeDaysEstimate).toBe(1);
+    expect(evidence.coverageNote).toContain("Public team coverage is partial");
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.toLowerCase().endsWith("/repos/org/shared"))).toHaveLength(1);
+    expect(urls.some((url) => url.includes("/repos/elsewhere/solo"))).toBe(false);
+  });
+
   it("includes private repos when a user token is provided and marks them with isPrivate without caching", async () => {
     const seenHeaders: Array<HeadersInit | undefined> = [];
     const fetchMock = vi.fn(
