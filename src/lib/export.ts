@@ -70,6 +70,7 @@ export async function decodeShareHash(hash: string): Promise<StoryScript | null>
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let json = "";
   if (compressed) {
+    if (typeof DecompressionStream === "undefined") throw new Error("This browser cannot open compressed story links.");
     const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
     let size = 0;
     try {

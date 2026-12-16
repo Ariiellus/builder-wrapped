@@ -8,6 +8,7 @@ import { MAX_USERNAMES, readUsernameChips, UsernameChips } from "./UsernameChips
 
 type Language = "es" | "en";
 type LandingFormProps = {
+  hasShareError?: boolean;
   onComplete?: (response: WrappedApiResponse, request: WrappedRequest) => void;
   onDemo?: (language: Language) => void;
   onImport?: (script: StoryScript) => void;
@@ -50,7 +51,7 @@ function Detail({ number, title, children }: { number: string; title: string; ch
   return <div className="flex gap-4"><span className="pt-0.5 text-xs font-semibold text-[#827d8b]">{number}</span><div><h3 className="text-sm font-bold">{title}</h3><p className="mt-1.5 max-w-64 text-xs leading-relaxed text-[#716c7b]">{children}</p></div></div>;
 }
 
-export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingFormProps) {
+export function LandingForm({ hasShareError, onComplete, onDemo, onImport, authSlot }: LandingFormProps) {
   const [usernames, setUsernames] = useState<string[]>([]);
   const [year, setYear] = useState<number | undefined>(CURRENT_YEAR);
   const [language, setLanguage] = useState<Language>("es");
@@ -190,6 +191,7 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       </header>
 
       <main id="main" className="mx-auto max-w-[1160px] px-5 pb-12 pt-8 sm:px-10 sm:pt-14 lg:pt-12">
+        {hasShareError && <p role="alert" className="mb-6 rounded-xl border border-[#e6b9c1] bg-[#fbebee] p-4 text-sm">{es ? "No pudimos abrir este enlace. Comprueba que esté completo e inténtalo con un navegador actualizado." : "We couldn’t open this story link. Check that the link is complete and try an up-to-date browser."}</p>}
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16">
           <section aria-labelledby="landing-title" className="min-w-0">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d9d6df] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.12em]"><span className="size-1.5 rounded-full bg-[#5a2bde]" />{es ? "HECHO POR TI. CONTADO POR TUS REPOS." : "BUILT BY YOU. TOLD BY YOUR REPOS."}</div>

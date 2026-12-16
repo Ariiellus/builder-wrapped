@@ -32,6 +32,17 @@ describe("story share URLs", () => {
     await expect(decodeShareHash(`#story=gz.${payload}`)).rejects.toThrow("This story link is too large.");
   });
 
+  it("reports unsupported compressed links but still opens legacy links", async () => {
+    vi.stubGlobal("DecompressionStream", undefined);
+    try {
+      const payload = gzipSync(JSON.stringify(script)).toString("base64url");
+      await expect(decodeShareHash(`#story=gz.${payload}`)).rejects.toThrow("This browser cannot open compressed story links.");
+      await expect(decodeShareHash(legacyHash)).resolves.toEqual(script);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not open a private story in either link format", async () => {
     const privateScript = JSON.stringify({ ...script, containsPrivateActivity: true });
     await expect(decodeShareHash(`#story=${Buffer.from(privateScript).toString("base64url")}`)).resolves.toBeNull();

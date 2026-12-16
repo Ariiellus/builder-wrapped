@@ -74,6 +74,7 @@ export default function HomePage() {
   }
 
   return <LandingForm
+    hasShareError={Boolean(shareError)}
     onComplete={handleComplete}
     authSlot={(language) => <GitHubConnectButton language={language} />}
     onImport={(imported) => {
