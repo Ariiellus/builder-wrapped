@@ -145,7 +145,7 @@ export function validateScript(d: StoryScript): void {
     if (s.kind === "balance" || s.kind === "receipt" || s.kind === "summary") {
       requireThat(
         Array.isArray(s.rows) &&
-          s.rows.length === (s.kind === "summary" ? 4 : 2) &&
+          (s.kind === "balance" ? s.rows.length >= 2 && s.rows.length <= 5 : s.rows.length === (s.kind === "summary" ? 4 : 2)) &&
           s.rows.every(pair),
         "Invalid label/value pairs",
       );
@@ -640,13 +640,20 @@ function buildRenderer(d: StoryScript, scenes: RenderScene[]) {
     headline(s.title, 134);
     badge(s.headline, 417, 700, 650, 130, (t - 0.2) / 0.47, lime, -0.07);
     rise(s.caption, 868, 64, 0.43);
+    const compact = s.rows.length > 2;
+    const step = compact ? Math.floor(500 / s.rows.length) : 234;
     s.rows.forEach(([label, value], i) => {
-      const y = 950 + i * 234,
+      const y = 950 + i * step,
         progress = ease((t - 0.58 - i * 0.35) / 0.69);
       group(-1055 * (1 - progress), y, 0, 1, () => {
-        rect(80, 0, 868, 214, i ? mint : lilac, 22);
-        txt(label, 121, 71, 44, 738, black, "left", true);
-        txt(value, 112, 166, 91, 776, black);
+        rect(80, 0, 868, compact ? step - 12 : 214, i % 2 ? mint : lilac, 22);
+        if (compact) {
+          txt(label, 121, (step - 12) / 2 + 16, 48, 520, black, "left", true);
+          txt(value, 904, (step - 12) / 2 + 23, 64, 235, black, "right");
+        } else {
+          txt(label, 121, 71, 44, 738, black, "left", true);
+          txt(value, 112, 166, 91, 776, black);
+        }
       });
     });
     rise(s.note, 1518, 48, 1.34);

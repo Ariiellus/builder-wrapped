@@ -32,6 +32,7 @@ export interface GitHubRepoSummary {
   homepage: string | null;
   htmlUrl: string;
   commitsInYear: number;
+  commitsByContributor?: Record<string, number>;
   monthlyCommits: [
     number,
     number,
@@ -142,7 +143,7 @@ export interface BalanceScene {
   title: TextPair;
   headline: string;
   caption: string;
-  rows: [TextPair, TextPair];
+  rows: TextPair[];
   note: string;
 }
 

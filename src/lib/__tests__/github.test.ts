@@ -6,6 +6,7 @@ import {
   normalizeUsernames,
 } from "../github";
 import { validateStoryScript } from "../validate";
+import { EXAMPLE_EVIDENCE } from "../example-script";
 import { createShareUrl, decodeShareHash } from "../export";
 import { GET, POST } from "@/app/api/wrapped/route";
 import { POST as connectToken } from "@/app/api/auth/github/token/route";
@@ -215,19 +216,20 @@ describe("fetchGitHubEvidence", () => {
       if (urlStr.endsWith("/users/bob")) return jsonResponse(makeUser("bob"));
       if (urlStr.includes("/users/alice/repos")) {
         return jsonResponse([
-          makeRepo("org", "shared-app", { language: "TypeScript" }),
+          makeRepo("org", "shared-app", { language: "TypeScript", stargazers_count: 50 }),
           makeRepo("alice", "solo", { language: "Go" }),
         ]);
       }
       if (urlStr.includes("/users/bob/repos")) {
         return jsonResponse([
-          makeRepo("ORG", "shared-app", { language: "TypeScript" }),
+          makeRepo("ORG", "shared-app", { language: "TypeScript", stargazers_count: 50 }),
         ]);
       }
       if (urlStr.includes("/repos/org/shared-app/commits")) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
         return jsonResponse([
           makeCommit("shared-sha", "2025-03-01T10:00:00Z", "alice"),
-          makeCommit("bob-sha", "2025-03-02T10:00:00Z", "bob"),
+          { ...makeCommit("bob-sha", "2025-03-02T10:00:00Z", "BOB"), committer: { login: "alice" } },
           makeCommit("stranger-sha", "2025-03-03T10:00:00Z", "stranger"),
         ]);
       }
@@ -235,6 +237,8 @@ describe("fetchGitHubEvidence", () => {
         return jsonResponse([
           makeCommit("shared-sha", "2025-03-01T10:00:00Z", "alice"),
           makeCommit("solo-sha", "2025-04-12T10:00:00Z", "alice"),
+          makeCommit("anonymous", "2025-04-13T10:00:00Z"),
+          { ...makeCommit("unrelated", "2025-04-14T10:00:00Z", "stranger"), committer: { login: "alice" } },
         ]);
       }
       return jsonResponse({ message: "Not Found" }, 404);
@@ -247,6 +251,10 @@ describe("fetchGitHubEvidence", () => {
 
     expect(evidence.users.map((u) => u.login)).toEqual(["alice", "bob"]);
     expect(evidence.repos).toHaveLength(2);
+    expect(evidence.repos).toMatchObject([
+      { fullName: "org/shared-app", commitsInYear: 2, commitsByContributor: { alice: 1, bob: 1 } },
+      { fullName: "alice/solo", commitsInYear: 1, commitsByContributor: { alice: 1 } },
+    ]);
     // shared-sha counted once, stranger-sha ignored, bob-sha + solo-sha counted
     expect(evidence.totalCommits).toBe(3);
     expect(evidence.monthlyCommits[2]).toBe(2); // March
@@ -546,6 +554,29 @@ describe("fetchGitHubEvidence", () => {
     await fetchGitHubEvidence({ ...req, usernames: [...req.usernames] }, { fetchImpl, includePrivate: true });
     expect(runtimeCache.get).not.toHaveBeenCalled();
     expect(runtimeCache.set).not.toHaveBeenCalled();
+  });
+
+  it("refreshes public evidence cached before per-author counts were recorded", async () => {
+    vi.stubEnv("VERCEL", "1");
+    runtimeCache.get.mockImplementation(async (key) =>
+      key === "2025:en:standard:alice,bob" ? EXAMPLE_EVIDENCE : null,
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "shared")]);
+      if (pathname === "/users/bob/repos") return jsonResponse([]);
+      if (pathname === "/repos/alice/shared/commits") {
+        return jsonResponse([makeCommit("bob-commit", "2025-02-14T10:00:00Z", "bob")]);
+      }
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!));
+    });
+    const req = { usernames: ["alice", "bob"], year: 2025, language: "en" as const };
+
+    const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+
+    expect(evidence.totalCommits).toBe(1);
+    expect(evidence.repos[0]?.commitsByContributor).toEqual({ bob: 1 });
+    expect(runtimeCache.set).toHaveBeenCalledWith(runtimeCache.get.mock.calls[0][0], evidence, { ttl: 3600 });
   });
 
   it("does not cache public evidence when a commit lookup fails", async () => {
