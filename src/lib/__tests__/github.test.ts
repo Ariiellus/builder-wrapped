@@ -847,6 +847,7 @@ describe("/api/wrapped route", () => {
 
   it("isolates connected private activity from other builders, share links and the signed-out request", async () => {
     vi.stubEnv("AUTH_SECRET", "fixture-secret");
+    let hasPrivateCommits = true;
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname, searchParams } = new URL(String(input));
       const signedIn = new Headers(init?.headers).get("Authorization") === "Bearer fixture_token";
@@ -862,7 +863,7 @@ describe("/api/wrapped route", () => {
       if (pathname === "/repos/bob/unreleased/commits") {
         expect(searchParams.get("author")).toBe("alice");
         return jsonResponse([
-          makeCommit("private-alice", "2025-07-01T10:00:00Z", "Alice"),
+          ...(hasPrivateCommits ? [makeCommit("private-alice", "2025-07-01T10:00:00Z", "Alice")] : []),
           makeCommit("private-bob", "2025-07-02T10:00:00Z", "bob"),
         ]);
       }
@@ -890,6 +891,19 @@ describe("/api/wrapped route", () => {
     expect(privateResult.evidence.repos.map((repo: { name: string }) => repo.name).sort()).toEqual(["demo", "unreleased"]);
     expect(privateResult.script.scenes.find((scene: { kind: string }) => scene.kind === "balance").rows).toEqual([["alice", "1"], ["bob", "1"]]);
     await expect(createShareUrl(privateResult.script, origin)).rejects.toThrow(/private stories/i);
+
+    hasPrivateCommits = false;
+    const inactivePrivateResponse = await GET(new Request(comparisonUrl, { headers: { cookie } }));
+    expect(inactivePrivateResponse.status).toBe(200);
+    const inactivePrivateResult = await inactivePrivateResponse.json();
+    expect(inactivePrivateResult.evidence.repos).toContainEqual(
+      expect.objectContaining({ name: "unreleased", isPrivate: true, commitsInYear: 0 }),
+    );
+    const shareableScript = inactivePrivateResult.script;
+    expect(shareableScript.containsPrivateActivity).toBeUndefined();
+    expect(JSON.stringify(shareableScript)).not.toMatch(/unreleased|private commits/i);
+    const shareableUrl = new URL(await createShareUrl(shareableScript, origin));
+    await expect(decodeShareHash(shareableUrl.hash)).resolves.toEqual(shareableScript);
 
     fetchMock.mockClear();
     const other = await GET(new Request(`${origin}/api/wrapped?users=bob&year=2025&lang=en`, { headers: { cookie } }));

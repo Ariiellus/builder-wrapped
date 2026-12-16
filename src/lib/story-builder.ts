@@ -37,6 +37,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const repos = evidence.repos
     .filter((repo) => !activityOnly || count(repo.commitsInYear) > 0)
     .sort((a, b) => count(b.commitsInYear) - count(a.commitsInYear));
+  const containsPrivateActivity = repos.some((repo) => repo.isPrivate);
   const usedNames = new Set<string>();
   const projects = repos.slice(0, 10).map((repo) => {
     const name = repo.name.trim() || t("Repository", "Repositorio");
@@ -135,7 +136,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         kind: "balance",
         title: [t("Builder", "Comparación"), t("comparison", "de actividad")],
         headline: commits,
-        caption: evidence.privateActivityLogin
+        caption: containsPrivateActivity && evidence.privateActivityLogin
           ? t("Commits by author; private commits only for the connected account", "Commits por autor; privados solo de la cuenta conectada")
           : t("Recorded commits by author", "Commits registrados por autor"),
         rows: builders.slice(i, i + rowsPerScene).map(({ login, commits }) => [login, number(commits)]),
@@ -174,7 +175,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const creator = evidence.users.map(({ login, name }) => name?.trim() || login).join(" + ");
 
   return {
-    ...(evidence.repos.some((repo) => repo.isPrivate) ? { containsPrivateActivity: true } : {}),
+    ...(containsPrivateActivity ? { containsPrivateActivity: true } : {}),
     language,
     creator: creator || t("Builder", "Perfil de GitHub"),
     year,
