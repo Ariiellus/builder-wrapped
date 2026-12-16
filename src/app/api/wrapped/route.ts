@@ -4,6 +4,7 @@ import {
   GitHubApiError,
   normalizeUsernames,
 } from "@/lib/github";
+import { getGitHubSession, getGitHubTokenFromRequest } from "@/lib/github-auth";
 import { buildStoryScript } from "@/lib/story-builder";
 import { validateStoryScript } from "@/lib/validate";
 import type {
@@ -39,14 +40,6 @@ function parseRequest(input: {
   return { usernames, year, language };
 }
 
-function extractBearerToken(request: Request): string | undefined {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader) return undefined;
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  const token = match?.[1]?.trim();
-  return token && token.length > 0 ? token : undefined;
-}
-
 function buildWarnings(
   rateLimited: boolean,
   coverageNote: string | undefined,
@@ -68,7 +61,7 @@ function buildWarnings(
 
 async function handleWrappedRequest(
   req: WrappedRequest,
-  options: { token?: string; includePrivate?: boolean },
+  options: { token?: string; viewerLogin?: string; includePrivate?: boolean },
 ): Promise<NextResponse> {
   const hasUserToken = Boolean(options.token);
   if (req.usernames.length === 0 && !hasUserToken) {
@@ -81,6 +74,7 @@ async function handleWrappedRequest(
   try {
     const evidence = await fetchGitHubEvidence(req, {
       token: options.token,
+      viewerLogin: options.viewerLogin,
       includePrivate: options.includePrivate,
     });
 
@@ -154,19 +148,21 @@ export async function POST(request: Request) {
   }
 
   const req = parseRequest(body);
-  const headerToken = extractBearerToken(request);
+  const session = await getGitHubSession(request);
+  const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
   const bodyToken =
     typeof body.githubToken === "string" && body.githubToken.trim().length > 0
       ? body.githubToken.trim()
       : typeof body.token === "string" && body.token.trim().length > 0
         ? body.token.trim()
         : undefined;
-  const userToken = headerToken ?? bodyToken;
+  const userToken = authToken ?? bodyToken;
   const includePrivate =
     typeof body.includePrivate === "boolean" ? body.includePrivate : undefined;
 
   return handleWrappedRequest(req, {
     token: userToken,
+    viewerLogin: session?.login,
     includePrivate,
   });
 }
@@ -179,14 +175,18 @@ export async function GET(request: Request) {
     language: searchParams.get("lang") ?? undefined,
   });
 
-  if (req.usernames.length === 0) {
+  const session = await getGitHubSession(request);
+  const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
+
+  if (req.usernames.length === 0 && !authToken) {
     return NextResponse.json(
       { error: "Pass ?users=username1,username2" },
       { status: 400 },
     );
   }
 
-  // Optional Authorization header is still honored on GET, never query params
-  const headerToken = extractBearerToken(request);
-  return handleWrappedRequest(req, { token: headerToken });
+  return handleWrappedRequest(req, {
+    token: authToken,
+    viewerLogin: session?.login,
+  });
 }
