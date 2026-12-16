@@ -22,6 +22,7 @@ export function ExportBar({ script, onEdit, onExportingChange }: ExportBarProps)
   const privateStory = Boolean(script.containsPrivateActivity);
   const duration = useMemo(() => videoDurationLabel(script), [script]);
   useEffect(() => { setCanRecord(videoExportSupported()); return () => abort.current?.abort(); }, []);
+  useEffect(() => { setMessage(""); setShareUrl(""); }, [script]);
 
   async function run(kind: "card" | "html" | "video" | "share") {
     if (busy || (kind === "share" && privateStory)) return;
