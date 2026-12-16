@@ -5,7 +5,7 @@ import GitHubConnectButton from "@/components/GitHubConnectButton";
 import { LandingForm } from "@/components/LandingForm";
 import { StoryPlayer } from "@/components/StoryPlayer";
 import { EXAMPLE_SCRIPT } from "@/lib/example-script";
-import { decodeShareHash } from "@/lib/export";
+import { clearShareUrl, decodeShareHash } from "@/lib/export";
 import type { StoryScript, WrappedApiResponse, WrappedRequest } from "@/lib/types";
 
 export default function HomePage() {
@@ -14,24 +14,32 @@ export default function HomePage() {
     request: WrappedRequest;
   } | null>(null);
   const [script, setScript] = useState<StoryScript | null>(null);
+  const [shareError, setShareError] = useState("");
   const [localWarning, setLocalWarning] = useState<string[]>([]);
 
   useEffect(() => {
-    const loadFromHash = () => {
+    let revision = 0;
+    const loadFromHash = async () => {
+      const current = ++revision;
       try {
-        const shared = decodeShareHash(window.location.hash);
+        const shared = await decodeShareHash(window.location.hash);
+        if (current !== revision) return;
+        setShareError("");
         if (shared) {
           setResult(null);
           setLocalWarning([]);
           setScript(shared);
         }
       } catch {
-        // Invalid hash handled gracefully by staying on landing
+        if (current === revision) setShareError("This story link is invalid. / Este enlace no es válido.");
       }
     };
     loadFromHash();
     window.addEventListener("hashchange", loadFromHash);
-    return () => window.removeEventListener("hashchange", loadFromHash);
+    return () => {
+      revision++;
+      window.removeEventListener("hashchange", loadFromHash);
+    };
   }, []);
 
   const handleComplete = (
@@ -50,15 +58,14 @@ export default function HomePage() {
           script={script}
           request={result?.request}
           warnings={result?.response.warnings ?? localWarning}
+          shareError={shareError}
           onScriptChange={setScript}
           onBack={() => {
-            const url = new URL(window.location.href);
-            if (new URLSearchParams(url.hash.slice(1)).has("story")) {
-              url.hash = "";
-              window.history.replaceState(window.history.state, "", url);
-            }
+            const url = clearShareUrl(window.location.href);
+            if (url !== window.location.href) window.history.replaceState(window.history.state, "", url);
             setResult(null);
             setScript(null);
+            setShareError("");
             setLocalWarning([]);
           }}
         />
@@ -67,6 +74,7 @@ export default function HomePage() {
   }
 
   return <LandingForm
+    hasShareError={Boolean(shareError)}
     onComplete={handleComplete}
     authSlot={(language) => <GitHubConnectButton language={language} />}
     onImport={(imported) => {
