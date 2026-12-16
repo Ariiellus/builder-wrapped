@@ -861,7 +861,7 @@ export async function fetchGitHubEvidence(
     ...(userCoverage ? { coverageNote: userCoverage } : {}),
   };
 
-  if (cacheKey && !evidence.rateLimited && !evidence.coverageNote && !privateRepoCount) {
+  if (cacheKey && !state.rateLimited && !state.incomplete && missingUsers.length === 0 && privateRepoCount === 0) {
     writeToCache(cacheKey, evidence, nowFn());
     if (sharedCache) {
       try {
