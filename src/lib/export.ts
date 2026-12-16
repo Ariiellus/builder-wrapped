@@ -35,6 +35,9 @@ function createRenderer(script: StoryScript) {
 /** A self-contained URL: the script stays in the fragment, never an API query. */
 export function createShareUrl(script: StoryScript, base = window.location.href): string {
   validateScript(script);
+  if (script.containsPrivateActivity) {
+    throw new Error(script.language === "en" ? "Private stories can’t be shared by link." : "Las historias privadas no se pueden compartir por enlace.");
+  }
   const bytes = new TextEncoder().encode(JSON.stringify(script));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -50,6 +53,7 @@ export function decodeShareHash(hash: string): StoryScript | null {
   const binary = atob(encoded.replaceAll("-", "+").replaceAll("_", "/"));
   const script: StoryScript = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
   validateScript(script);
+  if (script.containsPrivateActivity) return null;
   return script;
 }
 

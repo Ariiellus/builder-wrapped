@@ -6,7 +6,10 @@ import {
   normalizeUsernames,
 } from "../github";
 import { validateStoryScript } from "../validate";
+import { createShareUrl, decodeShareHash } from "../export";
 import { GET, POST } from "@/app/api/wrapped/route";
+import { POST as connectToken } from "@/app/api/auth/github/token/route";
+import { POST as logout } from "@/app/api/auth/github/logout/route";
 
 function jsonResponse(
   body: unknown,
@@ -439,10 +442,13 @@ describe("fetchGitHubEvidence", () => {
 describe("/api/wrapped route", () => {
   beforeEach(() => {
     clearGitHubCache();
+    vi.stubEnv("GITHUB_TOKEN", undefined);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("returns 400 on invalid JSON or missing usernames without token", async () => {
@@ -526,9 +532,74 @@ describe("/api/wrapped route", () => {
       new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=es"),
     );
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get("cache-control")).toContain("public");
+    expect(okRes.headers.get("cache-control")).toBe("private, no-store");
     const data = await okRes.json();
     expect(validateStoryScript(data.script)).toEqual({ ok: true });
     expect(data.evidence.users[0].login).toBe("alice");
+  });
+
+  it("isolates connected private activity from other builders, share links and the signed-out request", async () => {
+    vi.stubEnv("AUTH_SECRET", "fixture-secret");
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(String(input));
+      const signedIn = new Headers(init?.headers).get("Authorization") === "Bearer fixture_token";
+      if (pathname === "/user") return signedIn ? jsonResponse(makeUser("alice")) : jsonResponse({}, 401);
+      if (pathname === "/users/alice") return jsonResponse(makeUser("alice"));
+      if (pathname === "/users/bob") return jsonResponse(makeUser("bob"));
+      if (pathname === "/user/repos") return jsonResponse([makeRepo("bob", "unreleased", { private: true })]);
+      if (pathname === "/users/bob/repos") return jsonResponse([
+        makeRepo("bob", "demo"),
+        ...(signedIn ? [makeRepo("bob", "internal-roadmap", { visibility: "internal" })] : []),
+      ]);
+      if (pathname === "/users/alice/repos") return jsonResponse([]);
+      if (pathname === "/repos/bob/unreleased/commits") {
+        expect(searchParams.get("author")).toBe("alice");
+        return jsonResponse([
+          makeCommit("private-alice", "2025-07-01T10:00:00Z", "Alice"),
+          makeCommit("private-bob", "2025-07-02T10:00:00Z", "bob"),
+        ]);
+      }
+      if (pathname === "/repos/bob/demo/commits") return jsonResponse([
+        makeCommit("public-bob", "2025-09-10T10:00:00Z", "bob"),
+      ]);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const origin = "https://wrapped.example";
+    const connected = await connectToken(new Request(`${origin}/api/auth/github/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ token: "fixture_token" }),
+    }));
+    expect(connected.status).toBe(200);
+    const cookie = `bw_gh=${connected.cookies.get("bw_gh")!.value}`;
+    const comparisonUrl = `${origin}/api/wrapped?users=alice,bob&year=2025&lang=en`;
+    const comparison = await GET(new Request(comparisonUrl, { headers: { cookie } }));
+    expect(comparison.status).toBe(200);
+    expect(comparison.headers.get("cache-control")).toBe("private, no-store");
+    const privateResult = await comparison.json();
+    expect(privateResult.evidence.totalCommits).toBe(2);
+    expect(privateResult.evidence.repos.map((repo: { name: string }) => repo.name).sort()).toEqual(["demo", "unreleased"]);
+    expect(privateResult.script.scenes.find((scene: { kind: string }) => scene.kind === "balance").rows).toEqual([["alice", "1"], ["bob", "1"]]);
+    expect(() => createShareUrl(privateResult.script, origin)).toThrow(/private stories/i);
+
+    fetchMock.mockClear();
+    const other = await GET(new Request(`${origin}/api/wrapped?users=bob&year=2025&lang=en`, { headers: { cookie } }));
+    expect(other.status).toBe(200);
+    const otherResult = await other.json();
+    expect(otherResult.evidence.totalCommits).toBe(1);
+    expect(JSON.stringify(otherResult)).not.toMatch(/unreleased|internal-roadmap/);
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).not.toContain("/user/repos");
+
+    const signedOut = logout(new Request(`${origin}/api/auth/github/logout`, { method: "POST", headers: { Origin: origin, cookie } }));
+    expect(signedOut.status).toBe(204);
+    expect(signedOut.cookies.get("bw_gh")?.maxAge).toBe(0);
+    const publicResponse = await GET(new Request(comparisonUrl));
+    const publicResult = await publicResponse.json();
+    expect(publicResult.evidence.totalCommits).toBe(1);
+    const publicUrl = new URL(createShareUrl(publicResult.script, origin));
+    expect(decodeShareHash(publicUrl.hash)).toEqual(publicResult.script);
+    expect(JSON.stringify(publicResult)).not.toMatch(/unreleased|internal-roadmap/);
   });
 });

@@ -28,6 +28,7 @@ export interface GitHubRepoSummary {
   pushedAt: string;
   topics: string[];
   isFork: boolean;
+  isPrivate?: boolean;
   homepage: string | null;
   htmlUrl: string;
   commitsInYear: number;
@@ -74,6 +75,7 @@ export interface GitHubEvidence {
   ];
   languageBreakdown: LanguageStat[];
   activeDaysEstimate: number;
+  privateActivityLogin?: string;
   rateLimited: boolean;
   coverageNote?: string;
 }
@@ -169,6 +171,7 @@ export type StoryScene =
   | SummaryScene;
 
 export interface StoryScript {
+  containsPrivateActivity?: boolean;
   language: WrappedLanguage;
   creator: string;
   year: string;

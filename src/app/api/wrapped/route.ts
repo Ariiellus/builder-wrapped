@@ -4,7 +4,7 @@ import {
   GitHubApiError,
   normalizeUsernames,
 } from "@/lib/github";
-import { getGitHubSession, getGitHubTokenFromRequest } from "@/lib/github-auth";
+import { authHeaders, getGitHubTokenFromRequest } from "@/lib/github-auth";
 import { buildStoryScript } from "@/lib/story-builder";
 import { validateStoryScript } from "@/lib/validate";
 import type {
@@ -61,20 +61,19 @@ function buildWarnings(
 
 async function handleWrappedRequest(
   req: WrappedRequest,
-  options: { token?: string; viewerLogin?: string; includePrivate?: boolean },
+  options: { token?: string; includePrivate?: boolean },
 ): Promise<NextResponse> {
   const hasUserToken = Boolean(options.token);
   if (req.usernames.length === 0 && !hasUserToken) {
     return NextResponse.json(
       { error: "Provide at least one valid GitHub username" },
-      { status: 400 },
+      { status: 400, headers: authHeaders },
     );
   }
 
   try {
     const evidence = await fetchGitHubEvidence(req, {
       token: options.token,
-      viewerLogin: options.viewerLogin,
       includePrivate: options.includePrivate,
     });
 
@@ -94,7 +93,7 @@ async function handleWrappedRequest(
           error: "Generated script failed validation",
           details: validation.errors,
         },
-        { status: 500 },
+        { status: 500, headers: authHeaders },
       );
     }
 
@@ -105,26 +104,17 @@ async function handleWrappedRequest(
     );
 
     const payload: WrappedApiResponse = { script, evidence, warnings };
-    const cacheControl =
-      hasUserToken || evidence.rateLimited
-        ? "private, no-store"
-        : "public, s-maxage=300, stale-while-revalidate=600";
-
-    return NextResponse.json(payload, {
-      headers: {
-        "Cache-Control": cacheControl,
-      },
-    });
+    return NextResponse.json(payload, { headers: authHeaders });
   } catch (error) {
     if (error instanceof GitHubApiError) {
       return NextResponse.json(
         { error: error.message, code: error.code },
-        { status: error.status },
+        { status: error.status, headers: authHeaders },
       );
     }
     return NextResponse.json(
       { error: "Failed to build GitHub Wrapped" },
-      { status: 500 },
+      { status: 500, headers: authHeaders },
     );
   }
 }
@@ -136,19 +126,18 @@ export async function POST(request: Request) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return NextResponse.json(
         { error: "Request body must be a JSON object" },
-        { status: 400 },
+        { status: 400, headers: authHeaders },
       );
     }
     body = parsed as Record<string, unknown>;
   } catch {
     return NextResponse.json(
       { error: "Invalid JSON request body" },
-      { status: 400 },
+      { status: 400, headers: authHeaders },
     );
   }
 
   const req = parseRequest(body);
-  const session = await getGitHubSession(request);
   const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
   const bodyToken =
     typeof body.githubToken === "string" && body.githubToken.trim().length > 0
@@ -162,7 +151,6 @@ export async function POST(request: Request) {
 
   return handleWrappedRequest(req, {
     token: userToken,
-    viewerLogin: session?.login,
     includePrivate,
   });
 }
@@ -175,18 +163,16 @@ export async function GET(request: Request) {
     language: searchParams.get("lang") ?? undefined,
   });
 
-  const session = await getGitHubSession(request);
   const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
 
   if (req.usernames.length === 0 && !authToken) {
     return NextResponse.json(
       { error: "Pass ?users=username1,username2" },
-      { status: 400 },
+      { status: 400, headers: authHeaders },
     );
   }
 
   return handleWrappedRequest(req, {
     token: authToken,
-    viewerLogin: session?.login,
   });
 }
