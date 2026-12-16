@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import { EXAMPLE_EVIDENCE } from "../example-script";
+import { buildStoryScript } from "../story-builder";
+import type { GitHubEvidence, WrappedRequest } from "../types";
+import { validateStoryScript } from "../validate";
+
+const request: WrappedRequest = { usernames: ["Ada"], year: 2025, language: "en" };
+const repo: GitHubEvidence["repos"][number] = {
+  ...EXAMPLE_EVIDENCE.repos[0],
+  owner: "ada",
+  fullName: "ada/large",
+  name: "large",
+  description: "A project with more commits",
+  commitsInYear: 12,
+  monthlyCommits: [0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0],
+};
+const evidence: GitHubEvidence = {
+  ...EXAMPLE_EVIDENCE,
+  users: [{ ...EXAMPLE_EVIDENCE.users[0], login: "ada", name: "Ada Lovelace" }],
+  repos: [
+    { ...repo, fullName: "ada/small", name: "small", description: null, commitsInYear: 3, monthlyCommits: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    repo,
+  ],
+  totalCommits: 15,
+  monthlyCommits: [3, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0],
+  languageBreakdown: [{ language: "TypeScript", repos: 2, commits: 15 }],
+  activeDaysEstimate: 7,
+  rateLimited: false,
+};
+
+describe("buildStoryScript", () => {
+  it.each([
+    ["en", "Jan — Dec 2025", "repositories", "June led the year", "Estimated active days"],
+    ["es", "Ene — dic 2025", "repositorios", "Junio lideró el año", "Días activos estimados"],
+  ] as const)("builds a valid single-builder story in %s", (language, period, repositories, headline, activeDays) => {
+    const original = structuredClone(evidence);
+    const req = { ...request, language };
+    const script = buildStoryScript(evidence, req);
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script).toMatchObject({ language, year: "2025", period, creator: "Ada Lovelace" });
+    expect(script.intro).toBe(`2 ${repositories}`);
+    expect(script.groups[0].projects.map(([name]) => name)).toEqual(["large", "small"]);
+    expect(script.scenes.map(({ kind }) => kind)).toEqual(["months", "rank", "orbit", "burst", "summary"]);
+    expect(script.scenes[0]).toMatchObject({ value: 15, series: evidence.monthlyCommits, headline });
+    expect(script.scenes[1]).toMatchObject({ value: 15, rows: [["large", 12], ["small", 3]] });
+    expect(script.scenes.at(-1)).toMatchObject({
+      kind: "summary",
+      rows: [[language === "en" ? "Repositories" : "Repositorios", "2"], ["Commits", "15"], [activeDays, "7"], [language === "en" ? "Builders" : "Personas", "1"]],
+    });
+    expect(evidence).toEqual(original);
+    expect(buildStoryScript(evidence, req)).toEqual(script);
+  });
+
+  it("compares requested builders using the counts in their owned repositories", () => {
+    const script = buildStoryScript({
+      ...evidence,
+      repos: [...evidence.repos, { ...repo, owner: "grace", fullName: "grace/compiler", name: "compiler", commitsInYear: 21 }],
+      totalCommits: 36,
+      rateLimited: true,
+    }, { ...request, usernames: ["Ada", "Grace"] });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.creator).toBe("Ada Lovelace + Grace");
+    expect(script.scenes.find((scene) => scene.kind === "balance")).toMatchObject({
+      rows: [["Grace", "21"], ["Ada", "15"]],
+      caption: "Recorded commits in owned repositories",
+      note: "Coverage is partial",
+    });
+    expect(script.scenes[0]).toMatchObject({ value: 15, caption: "Monthly data may be incomplete" });
+    expect(script.scenes.find((scene) => scene.kind === "orbit")).toMatchObject({
+      caption: "GitHub coverage is partial",
+    });
+  });
+
+  it("includes all builders in comparisons with more than two", () => {
+    const script = buildStoryScript({
+      ...evidence,
+      repos: [
+        ...evidence.repos,
+        { ...repo, owner: "Grace", fullName: "Grace/compiler", name: "compiler", commitsInYear: 10 },
+        { ...repo, owner: "Linus", fullName: "Linus/kernel", name: "kernel", commitsInYear: 8 },
+      ],
+    }, { ...request, language: "es", usernames: ["Linus", "Ada", "Grace"] });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.scenes.find((scene) => scene.kind === "balance")).toMatchObject({
+      rows: [["Ada", "15"], ["Resto del grupo", "18"]],
+    });
+  });
+
+  it("groups ranked repositories and keeps clipped names globally unique", () => {
+    const base = "an-extraordinarily-long-repository-name";
+    const script = buildStoryScript({
+      ...evidence,
+      repos: Array.from({ length: 12 }, (_, index) => ({
+        ...repo,
+        fullName: `ada/${base}-${index}`,
+        name: `${index % 2 === 0 ? base : base.toUpperCase()}-${index}`,
+        description: "A description that is considerably too long to present on one line",
+        commitsInYear: index,
+      })),
+    }, request);
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.groups.map((group) => group.projects.length)).toEqual([5, 5, 2]);
+    const projects = script.groups.flatMap((group) => group.projects);
+    expect(new Set(projects.map(([name]) => name.toLowerCase())).size).toBe(12);
+    expect(projects.every(([name, description]) => name.length <= 23 && description.length <= 37)).toBe(true);
+    expect(script.scenes.find((scene) => scene.kind === "rank")).toMatchObject({
+      rows: projects.slice(0, 5).map(([name], index) => [name, 11 - index]),
+    });
+  });
+
+  it("reports an empty year without inventing a repository or a peak month", () => {
+    const script = buildStoryScript({
+      ...evidence,
+      repos: [],
+      totalCommits: 0,
+      monthlyCommits: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      activeDaysEstimate: 0,
+    }, { ...request, language: "es" });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.groups[0].projects).toEqual([["Sin repositorios", "No se encontraron repositorios"]]);
+    expect(script.scenes[0]).toMatchObject({ kind: "months", value: 0, headline: "Sin commits registrados" });
+    expect(script.scenes[1]).toMatchObject({ kind: "rank", value: 0, rows: [["Sin repositorios", 0]] });
+    expect(script.scenes.at(-1)).toMatchObject({
+      rows: [["Repositorios", "0"], ["Commits", "0"], ["Días activos estimados", "0"], ["Personas", "1"]],
+    });
+  });
+
+  it("validates with sparse activity and zero-commit repositories", () => {
+    const script = buildStoryScript({
+      ...evidence,
+      repos: [{ ...repo, commitsInYear: 0 }],
+      monthlyCommits: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+      totalCommits: 1,
+    }, request);
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.scenes[0]).toMatchObject({ kind: "months", value: 1, headline: "December led the year" });
+    expect(script.scenes[1]).toMatchObject({ kind: "rank", value: 0, rows: [["large", 0]] });
+  });
+
+  it("validates a mixed input with private and public repository metadata", () => {
+    const repos = [
+      { ...evidence.repos[0], visibility: "private" },
+      { ...evidence.repos[1], visibility: "public" },
+    ];
+    const script = buildStoryScript({ ...evidence, repos }, request);
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+  });
+});
