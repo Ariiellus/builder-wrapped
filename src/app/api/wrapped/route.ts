@@ -78,15 +78,7 @@ async function handleWrappedRequest(
       includePrivate: options.includePrivate,
     });
 
-    const effectiveReq: WrappedRequest =
-      req.usernames.length > 0
-        ? req
-        : {
-            ...req,
-            usernames: evidence.users.map((u) => u.login),
-          };
-
-    const script = buildStoryScript(evidence, effectiveReq);
+    const script = buildStoryScript(evidence, req);
     const validation = validateStoryScript(script);
     if (!validation.ok) {
       return NextResponse.json(
@@ -101,7 +93,7 @@ async function handleWrappedRequest(
     const warnings = buildWarnings(
       evidence.rateLimited,
       evidence.coverageNote,
-      effectiveReq.language,
+      req.language,
     );
 
     const payload: WrappedApiResponse = { script, evidence, warnings };

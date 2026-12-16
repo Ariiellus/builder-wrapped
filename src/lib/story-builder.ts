@@ -22,7 +22,7 @@ function count(value: number): number {
 }
 
 export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest): StoryScript {
-  const { language, usernames } = req;
+  const { language } = req;
   const t = (en: string, es: string) => (language === "es" ? es : en);
   const format = new Intl.NumberFormat(t("en-US", "es-ES"));
   const number = (value: number) => format.format(value);
@@ -107,29 +107,27 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
     },
   ];
 
-  if (usernames.length > 1) {
+  if (evidence.users.length > 1) {
     const activity = new Map<string, number>();
     for (const repo of repos) {
-      const owner = repo.owner.toLowerCase();
-      activity.set(owner, (activity.get(owner) ?? 0) + count(repo.commitsInYear));
+      for (const [login, commits] of Object.entries(repo.commitsByContributor ?? {})) {
+        activity.set(login, (activity.get(login) ?? 0) + count(commits));
+      }
     }
-    const builders = usernames
-      .map((username) => ({ username, commits: activity.get(username.toLowerCase()) ?? 0 }))
+    const builders = evidence.users
+      .map(({ login }) => ({ login, commits: activity.get(login.toLowerCase()) ?? 0 }))
       .sort((a, b) => b.commits - a.commits);
-    const [first, second] = builders;
-    scenes.push({
-      kind: "balance",
-      title: [t("Builder", "Comparación"), t("comparison", "de actividad")],
-      headline: commits,
-      caption: t("Recorded commits in owned repositories", "Commits registrados en repositorios propios"),
-      rows: [
-        [first.username, number(first.commits)],
-        builders.length === 2
-          ? [second.username, number(second.commits)]
-          : [t("Other builders", "Resto del grupo"), number(builders.slice(1).reduce((sum, user) => sum + user.commits, 0))],
-      ],
-      note: incomplete ? t("Coverage is partial", "La cobertura es parcial") : t("GitHub activity", "Actividad en GitHub"),
-    });
+    const rowsPerScene = Math.ceil(builders.length / Math.ceil(builders.length / 5));
+    for (let i = 0; i < builders.length; i += rowsPerScene) {
+      scenes.push({
+        kind: "balance",
+        title: [t("Builder", "Comparación"), t("comparison", "de actividad")],
+        headline: commits,
+        caption: t("Recorded commits by author", "Commits registrados por autor"),
+        rows: builders.slice(i, i + rowsPerScene).map(({ login, commits }) => [login, number(commits)]),
+        note: incomplete ? t("Coverage is partial", "La cobertura es parcial") : t("GitHub activity", "Actividad en GitHub"),
+      });
+    }
   }
 
   scenes.push(
@@ -148,14 +146,13 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         [t("Repositories", "Repositorios"), number(repos.length)],
         [t("Commits", "Commits"), number(totalCommits)],
         [t("Estimated active days", "Días activos estimados"), number(activeDays)],
-        [t("Builders", "Personas"), number(usernames.length)],
+        [t("Builders", "Personas"), number(evidence.users.length)],
       ],
       note: `Builder Wrapped ${year}`,
     },
   );
 
-  const profiles = new Map(evidence.users.map((user) => [user.login.toLowerCase(), user]));
-  const creator = usernames.map((username) => profiles.get(username.toLowerCase())?.name?.trim() || username).join(" + ");
+  const creator = evidence.users.map(({ login, name }) => name?.trim() || login).join(" + ");
 
   return {
     language,

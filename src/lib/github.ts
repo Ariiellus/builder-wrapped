@@ -98,11 +98,16 @@ interface RawGitHubRepo {
 interface RawGitHubCommit {
   sha?: string;
   author?: { login?: string } | null;
-  committer?: { login?: string } | null;
   commit?: {
     author?: { date?: string } | null;
     committer?: { date?: string } | null;
   } | null;
+}
+
+interface ScannedCommit {
+  sha: string;
+  author: string;
+  date: Date;
 }
 
 const evidenceCache = new Map<string, CacheEntry>();
@@ -146,6 +151,7 @@ function cloneEvidence(evidence: GitHubEvidence): GitHubEvidence {
       ...r,
       topics: [...r.topics],
       monthlyCommits: [...r.monthlyCommits] as MonthlyCounts,
+      ...(r.commitsByContributor ? { commitsByContributor: { ...r.commitsByContributor } } : {}),
     })),
     monthlyCommits: [...evidence.monthlyCommits] as MonthlyCounts,
     languageBreakdown: evidence.languageBreakdown.map((l) => ({ ...l })),
@@ -615,7 +621,7 @@ export async function fetchGitHubEvidence(
       const pushedDiff =
         (Date.parse(b.pushedAt) || 0) - (Date.parse(a.pushedAt) || 0);
       if (pushedDiff !== 0) return pushedDiff;
-      return b.stars - a.stars;
+      return b.stars - a.stars || a.fullName.localeCompare(b.fullName);
     });
 
   const maxCandidateRepos = hasAuthToken ? 30 : 12;
@@ -636,6 +642,7 @@ export async function fetchGitHubEvidence(
   const activeDays = new Set<string>();
   const globalMonthly = createEmptyMonthlyCounts();
   let truncatedCommitRepos = 0;
+  const commitsByRepo = new Map<string, ScannedCommit[]>();
 
   // 5. Fetch yearly/monthly commit activity per candidate repository
   await runWithConcurrency(reposToScan, CONCURRENCY_LIMIT, async (repo) => {
@@ -648,7 +655,8 @@ export async function fetchGitHubEvidence(
     const authorParam = singleAuthorLogin
       ? `&author=${encodeURIComponent(singleAuthorLogin)}`
       : "";
-    const repoOwnedByRequested = requestedLoginSet.has(repo.owner.toLowerCase());
+    const commits: ScannedCommit[] = [];
+    commitsByRepo.set(repo.fullName, commits);
 
     for (let page = 1; page <= maxCommitPages; page += 1) {
       if (state.rateLimited) break;
@@ -673,35 +681,14 @@ export async function fetchGitHubEvidence(
 
       for (const item of res.data) {
         if (!item?.sha) continue;
+        const author = singleAuthorLogin?.toLowerCase() ?? item.author?.login?.toLowerCase();
+        if (!author || !requestedLoginSet.has(author)) continue;
 
-        if (!singleAuthorLogin) {
-          const authorLogin = item.author?.login?.toLowerCase();
-          const committerLogin = item.committer?.login?.toLowerCase();
-          const matchesUser =
-            (authorLogin !== undefined && requestedLoginSet.has(authorLogin)) ||
-            (committerLogin !== undefined &&
-              requestedLoginSet.has(committerLogin)) ||
-            (authorLogin === undefined && repoOwnedByRequested);
-          if (!matchesUser) continue;
-        }
-
-        const dateStr =
-          item.commit?.author?.date ?? item.commit?.committer?.date;
+        const dateStr = item.commit?.author?.date ?? item.commit?.committer?.date;
         if (!dateStr) continue;
-        const parsedMs = Date.parse(dateStr);
-        if (Number.isNaN(parsedMs)) continue;
-        const date = new Date(parsedMs);
+        const date = new Date(dateStr);
         if (date.getUTCFullYear() !== req.year) continue;
-
-        // Dedupe commit SHA across the entire inventory (mirrors activity.py)
-        if (seenShas.has(item.sha)) continue;
-        seenShas.add(item.sha);
-
-        const monthIndex = date.getUTCMonth();
-        repo.monthlyCommits[monthIndex] += 1;
-        repo.commitsInYear += 1;
-        globalMonthly[monthIndex] += 1;
-        activeDays.add(date.toISOString().slice(0, 10));
+        commits.push({ sha: item.sha, author, date });
       }
 
       if (res.data.length < 100) {
@@ -712,6 +699,22 @@ export async function fetchGitHubEvidence(
       }
     }
   });
+
+  for (const repo of reposToScan) {
+    const contributors = new Map<string, number>();
+    for (const { sha, author, date } of commitsByRepo.get(repo.fullName) ?? []) {
+      if (seenShas.has(sha)) continue;
+      seenShas.add(sha);
+
+      const monthIndex = date.getUTCMonth();
+      repo.monthlyCommits[monthIndex] += 1;
+      repo.commitsInYear += 1;
+      contributors.set(author, (contributors.get(author) ?? 0) + 1);
+      globalMonthly[monthIndex] += 1;
+      activeDays.add(date.toISOString().slice(0, 10));
+    }
+    if (contributors.size > 0) repo.commitsByContributor = Object.fromEntries(contributors);
+  }
 
   // 6. Aggregate languages & sort repos
   const repos = repoEntries.map((e) => e.summary);
