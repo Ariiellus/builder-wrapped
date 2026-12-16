@@ -5,6 +5,9 @@ import type { GitHubEvidence, WrappedRequest } from "../types";
 import { validateStoryScript } from "../validate";
 
 const request: WrappedRequest = { usernames: ["Ada"], year: 2025, language: "en" };
+const builder = (login: string, name: string | null = null) => ({
+  ...EXAMPLE_EVIDENCE.users[0], login, name,
+});
 const repo: GitHubEvidence["repos"][number] = {
   ...EXAMPLE_EVIDENCE.repos[0],
   owner: "ada",
@@ -12,13 +15,14 @@ const repo: GitHubEvidence["repos"][number] = {
   name: "large",
   description: "A project with more commits",
   commitsInYear: 12,
+  commitsByContributor: { ada: 12 },
   monthlyCommits: [0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0],
 };
 const evidence: GitHubEvidence = {
   ...EXAMPLE_EVIDENCE,
   users: [{ ...EXAMPLE_EVIDENCE.users[0], login: "ada", name: "Ada Lovelace" }],
   repos: [
-    { ...repo, fullName: "ada/small", name: "small", description: null, commitsInYear: 3, monthlyCommits: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { ...repo, fullName: "ada/small", name: "small", description: null, commitsInYear: 3, commitsByContributor: { ada: 3 }, monthlyCommits: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
     repo,
   ],
   totalCommits: 15,
@@ -52,10 +56,11 @@ describe("buildStoryScript", () => {
     expect(buildStoryScript(evidence, req)).toEqual(script);
   });
 
-  it("compares requested builders using the counts in their owned repositories", () => {
+  it("compares builders by author even when they commit in someone else's repository", () => {
     const script = buildStoryScript({
       ...evidence,
-      repos: [...evidence.repos, { ...repo, owner: "grace", fullName: "grace/compiler", name: "compiler", commitsInYear: 21 }],
+      users: [...evidence.users, builder("Grace")],
+      repos: [...evidence.repos, { ...repo, owner: "org", fullName: "org/compiler", name: "compiler", commitsInYear: 21, commitsByContributor: { grace: 21 } }],
       totalCommits: 36,
       rateLimited: true,
     }, { ...request, usernames: ["Ada", "Grace"] });
@@ -63,8 +68,8 @@ describe("buildStoryScript", () => {
     expect(validateStoryScript(script)).toEqual({ ok: true });
     expect(script.creator).toBe("Ada Lovelace + Grace");
     expect(script.scenes.find((scene) => scene.kind === "balance")).toMatchObject({
-      rows: [["Grace", "21"], ["Ada", "15"]],
-      caption: "Recorded commits in owned repositories",
+      rows: [["Grace", "21"], ["ada", "15"]],
+      caption: "Recorded commits by author",
       note: "Coverage is partial",
     });
     expect(script.scenes[0]).toMatchObject({ value: 15, caption: "Monthly data may be incomplete" });
@@ -76,17 +81,25 @@ describe("buildStoryScript", () => {
   it("includes all builders in comparisons with more than two", () => {
     const script = buildStoryScript({
       ...evidence,
+      users: [...evidence.users, builder("Grace"), builder("Linus"), builder("Margaret"), builder("Katherine")],
       repos: [
         ...evidence.repos,
-        { ...repo, owner: "Grace", fullName: "Grace/compiler", name: "compiler", commitsInYear: 10 },
-        { ...repo, owner: "Linus", fullName: "Linus/kernel", name: "kernel", commitsInYear: 8 },
+        { ...repo, owner: "Grace", fullName: "Grace/compiler", name: "compiler", commitsInYear: 10, commitsByContributor: { grace: 10 } },
+        { ...repo, owner: "Linus", fullName: "Linus/kernel", name: "kernel", commitsInYear: 8, commitsByContributor: { linus: 8 } },
       ],
-    }, { ...request, language: "es", usernames: ["Linus", "Ada", "Grace"] });
+    }, { ...request, language: "es", usernames: ["Linus", "Ada", "Grace", "Margaret", "Katherine"] });
 
     expect(validateStoryScript(script)).toEqual({ ok: true });
     expect(script.scenes.find((scene) => scene.kind === "balance")).toMatchObject({
-      rows: [["Ada", "15"], ["Resto del grupo", "18"]],
+      rows: [["ada", "15"], ["Grace", "10"], ["Linus", "8"], ["Margaret", "0"], ["Katherine", "0"]],
     });
+  });
+
+  it("does not count an unresolved username as a builder", () => {
+    const script = buildStoryScript(evidence, { ...request, usernames: ["ADA", "Missing"] });
+    expect(script.creator).toBe("Ada Lovelace");
+    expect(script.scenes.some(({ kind }) => kind === "balance")).toBe(false);
+    expect(script.scenes.at(-1)).toMatchObject({ rows: expect.arrayContaining([["Builders", "1"]]) });
   });
 
   it("groups ranked repositories and keeps clipped names globally unique", () => {

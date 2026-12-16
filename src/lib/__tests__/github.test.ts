@@ -215,19 +215,20 @@ describe("fetchGitHubEvidence", () => {
       if (urlStr.endsWith("/users/bob")) return jsonResponse(makeUser("bob"));
       if (urlStr.includes("/users/alice/repos")) {
         return jsonResponse([
-          makeRepo("org", "shared-app", { language: "TypeScript" }),
+          makeRepo("org", "shared-app", { language: "TypeScript", stargazers_count: 50 }),
           makeRepo("alice", "solo", { language: "Go" }),
         ]);
       }
       if (urlStr.includes("/users/bob/repos")) {
         return jsonResponse([
-          makeRepo("ORG", "shared-app", { language: "TypeScript" }),
+          makeRepo("ORG", "shared-app", { language: "TypeScript", stargazers_count: 50 }),
         ]);
       }
       if (urlStr.includes("/repos/org/shared-app/commits")) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
         return jsonResponse([
           makeCommit("shared-sha", "2025-03-01T10:00:00Z", "alice"),
-          makeCommit("bob-sha", "2025-03-02T10:00:00Z", "bob"),
+          { ...makeCommit("bob-sha", "2025-03-02T10:00:00Z", "BOB"), committer: { login: "alice" } },
           makeCommit("stranger-sha", "2025-03-03T10:00:00Z", "stranger"),
         ]);
       }
@@ -235,6 +236,8 @@ describe("fetchGitHubEvidence", () => {
         return jsonResponse([
           makeCommit("shared-sha", "2025-03-01T10:00:00Z", "alice"),
           makeCommit("solo-sha", "2025-04-12T10:00:00Z", "alice"),
+          makeCommit("anonymous", "2025-04-13T10:00:00Z"),
+          { ...makeCommit("unrelated", "2025-04-14T10:00:00Z", "stranger"), committer: { login: "alice" } },
         ]);
       }
       return jsonResponse({ message: "Not Found" }, 404);
@@ -247,6 +250,10 @@ describe("fetchGitHubEvidence", () => {
 
     expect(evidence.users.map((u) => u.login)).toEqual(["alice", "bob"]);
     expect(evidence.repos).toHaveLength(2);
+    expect(evidence.repos).toMatchObject([
+      { fullName: "org/shared-app", commitsInYear: 2, commitsByContributor: { alice: 1, bob: 1 } },
+      { fullName: "alice/solo", commitsInYear: 1, commitsByContributor: { alice: 1 } },
+    ]);
     // shared-sha counted once, stranger-sha ignored, bob-sha + solo-sha counted
     expect(evidence.totalCommits).toBe(3);
     expect(evidence.monthlyCommits[2]).toBe(2); // March

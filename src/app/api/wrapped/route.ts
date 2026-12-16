@@ -112,7 +112,7 @@ async function handleWrappedRequest(
     const warnings = buildWarnings(
       evidence.rateLimited,
       evidence.coverageNote,
-      effectiveReq.language,
+      req.language,
     );
 
     const payload: WrappedApiResponse = { script, evidence, warnings };

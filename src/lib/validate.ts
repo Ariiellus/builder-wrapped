@@ -134,11 +134,11 @@ export function validateStoryScript(script: unknown): ValidationResult {
         const rows = s.rows;
         if (
           !Array.isArray(rows) ||
-          rows.length !== expectedLen ||
+          (kind === "balance" ? rows.length < 2 || rows.length > 5 : rows.length !== expectedLen) ||
           !rows.every(isStringPair)
         ) {
           errors.push(
-            `Scene ${sceneIdx + 1} (${kind}): expected ${expectedLen} [label, value] string pairs`,
+            `Scene ${sceneIdx + 1} (${kind}): expected ${kind === "balance" ? "2–5" : expectedLen} [label, value] string pairs`,
           );
         }
       }
