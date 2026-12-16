@@ -111,7 +111,7 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || remaining > 0) return;
+    if (controllerRef.current || (failure?.retryAt ?? 0) > Date.now()) return;
     const draft = inputRef.current?.value.trim() || "";
     const names = [...usernames];
     for (const token of draft.split(/[\s,;]+/).filter(Boolean).map((name) => name.replace(/^@/, ""))) {
@@ -134,6 +134,10 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       const response = await fetch("/api/wrapped", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request), signal: controller.signal });
       const body = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
+      if (!response.ok && body?.code === "UPSTREAM_ERROR" && typeof body.error === "string") {
+        setFailure({ kind: "error", message: body.error });
+        return;
+      }
       if (!response.ok) {
         if (response.status === 422 && body?.code === "ORGANIZATION" && typeof body.error === "string") {
           setFailure({ kind: "error", message: body.error });

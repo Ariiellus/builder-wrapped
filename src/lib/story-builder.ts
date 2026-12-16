@@ -74,7 +74,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const monthlyTotal = series.reduce((sum, value) => sum + value, 0);
   const peak = Math.max(...series);
   const peakMonth = MONTHS[language][series.indexOf(peak)];
-  const incomplete = evidence.rateLimited || Boolean(evidence.coverageNote?.trim());
+  const incomplete = evidence.rateLimited || evidence.upstreamIncomplete || Boolean(evidence.coverageNote?.trim());
   const partialMonths = incomplete || monthlyTotal !== totalCommits || evidence.monthlyCommits.length !== 12;
   const ranked = projects.slice(0, 5);
   const scenes: StoryScript["scenes"] = [
@@ -83,13 +83,19 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
       value: monthlyTotal,
       unit: commits,
       series,
-      headline: peak > 0 ? t(`${peakMonth} led the year`, `${peakMonth} lideró el año`) : t("No commits recorded", "Sin commits registrados"),
+      headline: peak > 0
+        ? t(`${peakMonth} led the year`, `${peakMonth} lideró el año`)
+        : incomplete
+          ? t("Commit history is incomplete", "El historial de commits está incompleto")
+          : t("No commits recorded", "Sin commits registrados"),
       caption: partialMonths
         ? t("Monthly data may be incomplete", "Los datos mensuales pueden ser parciales")
         : t("Activity from January to December", "Actividad de enero a diciembre"),
       note: peak > 0
         ? t(`${number(peak)} commits in ${peakMonth}`, `${number(peak)} commits en ${peakMonth.toLowerCase()}`)
-        : t("0 commits in monthly data", "0 commits en los datos mensuales"),
+        : incomplete
+          ? t("No commits in the data available", "No hubo commits en los datos disponibles")
+          : t("0 commits in monthly data", "0 commits en los datos mensuales"),
     },
     {
       kind: "rank",
@@ -154,7 +160,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         [t("Builders", "Personas"), number(usernames.length)],
       ],
       note: [
-        evidence.rateLimited ? partialData : null,
+        evidence.rateLimited || evidence.upstreamIncomplete ? partialData : null,
         repos.length > projects.length
           ? t(`${number(repos.length - projects.length)} more repositories not shown`, `${number(repos.length - projects.length)} repositorios más no mostrados`)
           : null,

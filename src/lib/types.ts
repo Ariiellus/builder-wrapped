@@ -77,6 +77,7 @@ export interface GitHubEvidence {
   activeDaysEstimate: number;
   privateActivityLogin?: string;
   rateLimited: boolean;
+  upstreamIncomplete?: boolean;
   coverageNote?: string;
 }
 

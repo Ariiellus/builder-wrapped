@@ -553,15 +553,17 @@ describe("fetchGitHubEvidence", () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input));
       if (pathname === "/users/alice") return jsonResponse(makeUser("alice"));
-      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha")]);
+      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha"), makeRepo("alice", "beta")]);
+      if (pathname === "/repos/alice/alpha/commits") return jsonResponse([]);
       return jsonResponse({}, 503);
     });
     const req = { usernames: ["alice"], year: 2025, language: "en" as const };
     const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(evidence.upstreamIncomplete).toBe(true);
     expect(evidence.coverageNote).toContain("Some GitHub activity could not be scanned");
     fetchImpl.mockClear();
     await fetchGitHubEvidence(req, { fetchImpl });
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(runtimeCache.set).not.toHaveBeenCalled();
   });
 
@@ -608,6 +610,59 @@ describe("/api/wrapped route", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "4102444800" }, "Fri, 01 Jan 2100 00:00:00 GMT"],
+    [429, { "retry-after": "Fri, 01 Jan 2100 00:00:10 GMT" }, "Fri, 01 Jan 2100 00:00:10 GMT"],
+  ] as const)("returns a retry time when GitHub responds with %i", async (status, headers, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "Rate limit exceeded" }, status, headers)));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe(expected);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.json()).toMatchObject({ code: "RATE_LIMITED" });
+  });
+
+  it("preserves the reset time when a successful profile response uses the last request", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(makeUser("alice"), 200, {
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": "4102444800",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("Fri, 01 Jan 2100 00:00:00 GMT");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["profile", "repositories", "commits"])("reports a GitHub %s failure rather than inventing missing activity", async (stage) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice") && stage !== "profile") return jsonResponse(makeUser("alice"));
+      if (url.includes("/users/alice/repos") && stage !== "repositories") return jsonResponse([makeRepo("alice", "alpha")]);
+      return jsonResponse({ message: "Service unavailable" }, 503);
+    }));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      code: "UPSTREAM_ERROR",
+      error: expect.stringContaining("please try again"),
+    });
+  });
+
+  it("warns about incomplete commit data and does not cache it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice"));
+      if (url.includes("/users/alice/repos")) return jsonResponse([makeRepo("alice", "alpha"), makeRepo("alice", "beta")]);
+      if (url.includes("/repos/alice/alpha/commits")) return jsonResponse([]);
+      return jsonResponse({ message: "Service unavailable" }, 503);
+    }));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const { script, warnings } = await res.json();
+    expect(warnings).toContain("Some GitHub activity could not be scanned.");
+    expect(script.scenes[0].headline).toBe("Commit history is incomplete");
+  });
+
   it("returns 400 on invalid JSON or missing usernames without token", async () => {
     const badJsonReq = new Request("http://localhost/api/wrapped", {
       method: "POST",
@@ -628,6 +683,8 @@ describe("/api/wrapped route", () => {
   it.each([
     [429, { "retry-after": "120", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "120"],
     [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "Tue, 01 Jan 2030 00:00:00 GMT"],
+    [403, { "x-ratelimit-remaining": "1", "x-ratelimit-reset": "1893456000" }, null],
+    [429, { "x-ratelimit-remaining": "2", "x-ratelimit-reset": "1893456000" }, null],
     [429, {}, null],
   ] as const)("preserves available GitHub retry timing for upstream status %i", async (status, headers, retryAfter) => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "API rate limit exceeded" }, status, headers)));
