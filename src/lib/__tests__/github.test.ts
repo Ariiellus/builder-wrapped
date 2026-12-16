@@ -800,7 +800,9 @@ describe("/api/wrapped route", () => {
   it("uses only resolved accounts in the generated story for a mixed lookup", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice"));
-      if (url.includes("/users/alice/repos")) return jsonResponse([]);
+      if (url.includes("/users/alice/repos")) return jsonResponse([makeRepo("alice", "active"), makeRepo("alice", "inactive")]);
+      if (url.includes("/repos/alice/active/commits")) return jsonResponse([makeCommit("active-sha", "2025-02-14T10:00:00Z", "alice")]);
+      if (url.includes("/repos/alice/inactive/commits")) return jsonResponse([]);
       return jsonResponse({ message: "Not Found" }, 404);
     }));
     const res = await GET(new Request("http://localhost/api/wrapped?users=alice,misspelled&year=2025&lang=en"));
@@ -808,6 +810,10 @@ describe("/api/wrapped route", () => {
     const { script, warnings } = await res.json();
     expect(script.creator).not.toContain("misspelled");
     expect(script.scenes).not.toContainEqual(expect.objectContaining({ kind: "balance" }));
+    expect(script.intro2).toBe("A year of building on GitHub");
+    expect(script.groups.flatMap(({ projects }: { projects: [string, string][] }) => projects.map(([name]) => name))).toEqual(["active"]);
+    expect(script.scenes.at(-1).rows).toContainEqual(["Repos with recorded commits", "1"]);
+    expect(script.scenes.at(-1).rows).toContainEqual(["Builders", "1"]);
     expect(warnings).toContain("User(s) not found: misspelled.");
   });
 
