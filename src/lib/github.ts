@@ -683,14 +683,12 @@ export async function fetchGitHubEvidence(
   let sawRepoInventory = false;
   const maxRepoPages = expandedBudget ? 3 : 2;
   let limitedRepoInventory = false;
+  const privateInventoryLogin = includePrivate ? authLoginLower : undefined;
 
   await runWithConcurrency(users, CONCURRENCY_LIMIT, async (user) => {
     if (state.rateLimited) return;
 
-    const isViewer =
-      includePrivate &&
-      authLoginLower !== undefined &&
-      user.login.toLowerCase() === authLoginLower;
+    const isViewer = user.login.toLowerCase() === privateInventoryLogin;
 
     for (let page = 1; page <= maxRepoPages; page += 1) {
       if (state.rateLimited) break;
@@ -743,7 +741,8 @@ export async function fetchGitHubEvidence(
     if (state.incomplete) throw upstreamError();
   }
 
-  const publicTeamScan = users.length > 1 && !includePrivate;
+  const publicTeamScan = users.length > 1 &&
+    !users.some(({ login }) => login.toLowerCase() === privateInventoryLogin);
   const sharedRepoAuthors = new Map<string, string[]>();
   if (publicTeamScan && !state.rateLimited) {
     const shared = await discoverSharedRepos(

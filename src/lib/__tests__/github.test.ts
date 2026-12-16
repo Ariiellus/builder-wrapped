@@ -262,7 +262,7 @@ describe("fetchGitHubEvidence", () => {
     expect(evidence.activeDaysEstimate).toBe(3);
   });
 
-  it("finds shared public repos beyond the owners' lists and scans commits for each discovered author", async () => {
+  it.each([undefined, "fixture_viewer_token"])("finds shared public repos for other builders (viewer token: %s)", async (token) => {
     vi.stubEnv("VERCEL", "1");
     runtimeCache.get.mockImplementation(async (key) =>
       key === "v2:2025:en:standard:alice,bob,cara" ? EXAMPLE_EVIDENCE : null,
@@ -270,6 +270,7 @@ describe("fetchGitHubEvidence", () => {
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
       const query = url.searchParams.get("q");
+      if (url.pathname === "/user") return jsonResponse(makeUser("viewer"));
       if (url.pathname === "/users/alice") return jsonResponse(makeUser("alice"));
       if (url.pathname.toLowerCase() === "/users/bob") return jsonResponse(makeUser("bob"));
       if (url.pathname === "/users/cara") return jsonResponse(makeUser("cara"));
@@ -298,7 +299,7 @@ describe("fetchGitHubEvidence", () => {
 
     const evidence = await fetchGitHubEvidence(
       { usernames: ["alice", "BOB", "cara"], year: 2025, language: "en" },
-      { fetchImpl: fetchMock as unknown as typeof fetch },
+      { fetchImpl: fetchMock as unknown as typeof fetch, token },
     );
 
     expect(evidence.repos).toMatchObject([
@@ -308,6 +309,7 @@ describe("fetchGitHubEvidence", () => {
     expect(evidence.activeDaysEstimate).toBe(1);
     expect(evidence.coverageNote).toContain("Public team coverage is partial");
     const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => new URL(url).pathname === "/user/repos")).toBe(false);
     expect(urls.filter((url) => url.toLowerCase().endsWith("/repos/org/shared"))).toHaveLength(1);
     expect(urls.some((url) => url.includes("/repos/elsewhere/solo"))).toBe(false);
   });
