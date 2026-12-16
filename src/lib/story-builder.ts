@@ -28,7 +28,8 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const number = (value: number) => format.format(value);
   const year = String(req.year);
   const commits = "commits";
-  const empty = t("No repositories", "Sin repositorios");
+  const partialData = t("Partial GitHub data", "Datos parciales de GitHub");
+  const empty = evidence.rateLimited ? t("No repository data", "Sin datos de repositorios") : t("No repositories", "Sin repositorios");
   const totalCommits = count(evidence.totalCommits);
   const activeDays = count(evidence.activeDaysEstimate);
   const repos = [...evidence.repos].sort((a, b) => count(b.commitsInYear) - count(a.commitsInYear));
@@ -62,7 +63,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   if (groups.length === 0) {
     groups.push({
       title: [t("Repository", "Actividad en"), t("activity", "repositorios")],
-      projects: [[empty, t("No repositories were found", "No se encontraron repositorios")]],
+      projects: [[empty, evidence.rateLimited ? partialData : t("No repositories were found", "No se encontraron repositorios")]],
     });
   }
 
@@ -152,7 +153,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         [t("Estimated active days", "Días activos estimados"), number(activeDays)],
         [t("Builders", "Personas"), number(usernames.length)],
       ],
-      note: `Builder Wrapped ${year}`,
+      note: evidence.rateLimited ? partialData : `Builder Wrapped ${year}`,
     },
   );
 
@@ -166,7 +167,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
     year,
     period: t(`Jan — Dec ${year}`, `Ene — dic ${year}`),
     intro: repos.length === 1 ? t("1 repository", "1 repositorio") : t(`${number(repos.length)} repositories`, `${number(repos.length)} repositorios`),
-    intro2: t("A year of building on GitHub", "Un año creando en GitHub"),
+    intro2: evidence.rateLimited ? partialData : t("A year of building on GitHub", "Un año creando en GitHub"),
     groups,
     scenes,
   };
