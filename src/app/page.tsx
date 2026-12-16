@@ -46,7 +46,10 @@ export default function HomePage() {
     response: WrappedApiResponse,
     request: WrappedRequest,
   ) => {
-    setResult({ response, request });
+    setResult({
+      response,
+      request: { ...request, usernames: response.evidence.users.map(({ login }) => login) },
+    });
     setLocalWarning([]);
     setScript(response.script);
   };

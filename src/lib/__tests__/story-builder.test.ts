@@ -130,6 +130,30 @@ describe("buildStoryScript", () => {
     });
   });
 
+  it("only gives team story chapters and summary counts to repositories with recorded commits", () => {
+    const script = buildStoryScript({
+      ...evidence,
+      users: [...evidence.users, { ...evidence.users[0], login: "grace", name: "Grace Hopper" }],
+      repos: [
+        { ...repo, commitsInYear: 1 },
+        ...Array.from({ length: 30 }, (_, i) => ({ ...repo, name: `unscanned-${i}`, commitsInYear: 0 })),
+      ],
+      totalCommits: 1,
+      activeDaysEstimate: 1,
+      monthlyCommits: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    }, { ...request, usernames: ["ada", "grace"] });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.intro).toBe("1 repository");
+    expect(script.groups.flatMap(({ projects }) => projects.map(([name]) => name))).toEqual(["large"]);
+    expect(script.scenes[0]).toMatchObject({ note: "1 commit in January" });
+    expect(script.scenes.find(({ kind }) => kind === "orbit")).toMatchObject({ value: 1, unit: "repository" });
+    expect(script.scenes.find(({ kind }) => kind === "burst")).toMatchObject({ value: "1", unit: "active day" });
+    expect(script.scenes.at(-1)).toMatchObject({
+      rows: [["Repos with recorded commits", "1"], ["Recorded commits", "1"], ["Estimated active days", "1"], ["Builders", "2"]],
+    });
+  });
+
   it("reports an empty year without inventing a repository or a peak month", () => {
     const script = buildStoryScript({
       ...evidence,

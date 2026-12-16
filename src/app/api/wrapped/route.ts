@@ -92,12 +92,7 @@ async function handleWrappedRequest(
       includePrivate: options.includePrivate,
     });
 
-    const effectiveReq: WrappedRequest = {
-      ...req,
-      usernames: evidence.users.map((u) => u.login),
-    };
-
-    const script = buildStoryScript(evidence, effectiveReq);
+    const script = buildStoryScript(evidence, req);
     const validation = validateStoryScript(script);
     if (!validation.ok) {
       return NextResponse.json(

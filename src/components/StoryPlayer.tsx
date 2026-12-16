@@ -41,7 +41,8 @@ export function StoryPlayer({ script, request, warnings = [], shareError, onScri
   const savedScript = useRef<StoryScript | null>(null);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const en = story.language === "en";
-  const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (en ? "Your year" : "Tu año") : "title" in scene ? scene.title.join(" ") : scene.headline), [scenes, en]);
+  const isTeam = (request?.usernames.length ?? 0) > 1;
+  const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (isTeam ? (en ? "The team’s year" : "El año del equipo") : (en ? "Your year" : "Tu año")) : "title" in scene ? scene.title.join(" ") : scene.headline), [scenes, en, isTeam]);
 
   useEffect(() => {
     if (script === savedScript.current) return;
@@ -131,7 +132,7 @@ export function StoryPlayer({ script, request, warnings = [], shareError, onScri
           <nav aria-label={en ? "Story chapters" : "Capítulos de la historia"} className="mt-4 flex flex-wrap justify-center gap-2">{scenes.map((scene, index) => <button key={`${scene.kind}-${index}`} type="button" onClick={() => go(index)} aria-current={index === chapterIndex ? "step" : undefined} aria-label={`${index + 1}. ${titles[index]}`} title={titles[index]} className={`min-h-11 min-w-11 rounded-full px-3 text-xs font-bold ${index === chapterIndex ? "bg-[#d4fc51] text-[#171522]" : "bg-white/10 hover:bg-white/20"}`}>{String(index + 1).padStart(2, "0")}</button>)}</nav>
           <p aria-live="polite" className="mt-3 text-center text-xs text-white/50">{chapterIndex + 1} / {scenes.length} · {titles[chapterIndex]}</p>
         </div>
-        <aside className="mx-auto w-full max-w-md space-y-6 lg:mx-0"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-[#cabaff]">{en ? "Your year, replayed" : "Tu año, en una historia"}</p><h1 className="font-display mt-3 text-4xl font-extrabold leading-[1.05] tracking-tight md:text-5xl">{en ? "You built it. Now own it." : "Lo construiste. Ahora cuéntalo."}</h1><p className="mt-4 text-sm leading-relaxed text-white/60">{story.creator} · {story.period}</p></div>
+        <aside className="mx-auto w-full max-w-md space-y-6 lg:mx-0"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-[#cabaff]">{isTeam ? (en ? "The team’s year, replayed" : "El año del equipo, en una historia") : (en ? "Your year, replayed" : "Tu año, en una historia")}</p><h1 className="font-display mt-3 text-4xl font-extrabold leading-[1.05] tracking-tight md:text-5xl">{isTeam ? (en ? "One year. One team story." : "Un año. Una historia de equipo.") : (en ? "You built it. Now own it." : "Lo construiste. Ahora cuéntalo.")}</h1><p className="mt-4 text-sm leading-relaxed text-white/60">{story.creator} · {story.period}</p></div>
           <ExportBar script={story} chapterIndex={chapterIndex} onEdit={() => { setPlaying(false); setEditorOpen(true); }} onExportingChange={(exporting) => { if (exporting) setPlaying(false); }}/>
           <p className="text-xs text-white/40">{en ? "Use ← → keys or swipe to explore each chapter." : "Usa las teclas ← → o desliza para explorar."}</p>
           {request && <p className="text-xs text-white/35">{request.usernames.map((name) => `@${name}`).join(" + ")} · {request.year}</p>}

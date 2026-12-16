@@ -800,7 +800,9 @@ describe("/api/wrapped route", () => {
   it("uses only resolved accounts in the generated story for a mixed lookup", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice"));
-      if (url.includes("/users/alice/repos")) return jsonResponse([]);
+      if (url.includes("/users/alice/repos")) return jsonResponse([makeRepo("alice", "active"), makeRepo("alice", "inactive")]);
+      if (url.includes("/repos/alice/active/commits")) return jsonResponse([makeCommit("active-sha", "2025-02-14T10:00:00Z", "alice")]);
+      if (url.includes("/repos/alice/inactive/commits")) return jsonResponse([]);
       return jsonResponse({ message: "Not Found" }, 404);
     }));
     const res = await GET(new Request("http://localhost/api/wrapped?users=alice,misspelled&year=2025&lang=en"));
@@ -808,6 +810,10 @@ describe("/api/wrapped route", () => {
     const { script, warnings } = await res.json();
     expect(script.creator).not.toContain("misspelled");
     expect(script.scenes).not.toContainEqual(expect.objectContaining({ kind: "balance" }));
+    expect(script.intro2).toBe("A year of building on GitHub");
+    expect(script.groups.flatMap(({ projects }: { projects: [string, string][] }) => projects.map(([name]) => name))).toEqual(["active"]);
+    expect(script.scenes.at(-1).rows).toContainEqual(["Repos with recorded commits", "1"]);
+    expect(script.scenes.at(-1).rows).toContainEqual(["Builders", "1"]);
     expect(warnings).toContain("User(s) not found: misspelled.");
   });
 
@@ -841,6 +847,7 @@ describe("/api/wrapped route", () => {
 
   it("isolates connected private activity from other builders, share links and the signed-out request", async () => {
     vi.stubEnv("AUTH_SECRET", "fixture-secret");
+    let hasPrivateCommits = true;
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname, searchParams } = new URL(String(input));
       const signedIn = new Headers(init?.headers).get("Authorization") === "Bearer fixture_token";
@@ -856,7 +863,7 @@ describe("/api/wrapped route", () => {
       if (pathname === "/repos/bob/unreleased/commits") {
         expect(searchParams.get("author")).toBe("alice");
         return jsonResponse([
-          makeCommit("private-alice", "2025-07-01T10:00:00Z", "Alice"),
+          ...(hasPrivateCommits ? [makeCommit("private-alice", "2025-07-01T10:00:00Z", "Alice")] : []),
           makeCommit("private-bob", "2025-07-02T10:00:00Z", "bob"),
         ]);
       }
@@ -884,6 +891,19 @@ describe("/api/wrapped route", () => {
     expect(privateResult.evidence.repos.map((repo: { name: string }) => repo.name).sort()).toEqual(["demo", "unreleased"]);
     expect(privateResult.script.scenes.find((scene: { kind: string }) => scene.kind === "balance").rows).toEqual([["alice", "1"], ["bob", "1"]]);
     await expect(createShareUrl(privateResult.script, origin)).rejects.toThrow(/private stories/i);
+
+    hasPrivateCommits = false;
+    const inactivePrivateResponse = await GET(new Request(comparisonUrl, { headers: { cookie } }));
+    expect(inactivePrivateResponse.status).toBe(200);
+    const inactivePrivateResult = await inactivePrivateResponse.json();
+    expect(inactivePrivateResult.evidence.repos).toContainEqual(
+      expect.objectContaining({ name: "unreleased", isPrivate: true, commitsInYear: 0 }),
+    );
+    const shareableScript = inactivePrivateResult.script;
+    expect(shareableScript.containsPrivateActivity).toBeUndefined();
+    expect(JSON.stringify(shareableScript)).not.toMatch(/unreleased|private commits/i);
+    const shareableUrl = new URL(await createShareUrl(shareableScript, origin));
+    await expect(decodeShareHash(shareableUrl.hash)).resolves.toEqual(shareableScript);
 
     fetchMock.mockClear();
     const other = await GET(new Request(`${origin}/api/wrapped?users=bob&year=2025&lang=en`, { headers: { cookie } }));

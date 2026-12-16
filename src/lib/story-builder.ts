@@ -30,9 +30,14 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const commits = "commits";
   const partialData = t("Partial GitHub data", "Datos parciales de GitHub");
   const empty = evidence.rateLimited ? t("No repository data", "Sin datos de repositorios") : t("No repositories", "Sin repositorios");
+  const isTeam = evidence.users.length > 1;
+  const activityOnly = isTeam || req.usernames.length > 1;
   const totalCommits = count(evidence.totalCommits);
   const activeDays = count(evidence.activeDaysEstimate);
-  const repos = [...evidence.repos].sort((a, b) => count(b.commitsInYear) - count(a.commitsInYear));
+  const repos = evidence.repos
+    .filter((repo) => !activityOnly || count(repo.commitsInYear) > 0)
+    .sort((a, b) => count(b.commitsInYear) - count(a.commitsInYear));
+  const containsPrivateActivity = repos.some((repo) => repo.isPrivate);
   const usedNames = new Set<string>();
   const projects = repos.slice(0, 10).map((repo) => {
     const name = repo.name.trim() || t("Repository", "Repositorio");
@@ -77,11 +82,12 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const incomplete = evidence.rateLimited || evidence.upstreamIncomplete || Boolean(evidence.coverageNote?.trim());
   const partialMonths = incomplete || monthlyTotal !== totalCommits || evidence.monthlyCommits.length !== 12;
   const ranked = projects.slice(0, 5);
+  const rankedTotal = ranked.reduce((sum, repo) => sum + repo.commits, 0);
   const scenes: StoryScript["scenes"] = [
     {
       kind: "months",
       value: monthlyTotal,
-      unit: commits,
+      unit: monthlyTotal === 1 ? "commit" : commits,
       series,
       headline: peak > 0
         ? t(`${peakMonth} led the year`, `${peakMonth} lideró el año`)
@@ -92,15 +98,15 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         ? t("Monthly data may be incomplete", "Los datos mensuales pueden ser parciales")
         : t("Activity from January to December", "Actividad de enero a diciembre"),
       note: peak > 0
-        ? t(`${number(peak)} commits in ${peakMonth}`, `${number(peak)} commits en ${peakMonth.toLowerCase()}`)
+        ? t(`${number(peak)} ${peak === 1 ? "commit" : commits} in ${peakMonth}`, `${number(peak)} ${peak === 1 ? "commit" : commits} en ${peakMonth.toLowerCase()}`)
         : incomplete
           ? t("No commits in the data available", "No hubo commits en los datos disponibles")
           : t("0 commits in monthly data", "0 commits en los datos mensuales"),
     },
     {
       kind: "rank",
-      value: ranked.reduce((sum, repo) => sum + repo.commits, 0),
-      unit: commits,
+      value: rankedTotal,
+      unit: rankedTotal === 1 ? "commit" : commits,
       headline: t("Commits by repository", "Commits por repositorio"),
       rows: ranked.length ? ranked.map(({ label, commits }) => [label, commits]) : [[empty, 0]],
       suffix: " commits",
@@ -108,13 +114,13 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
     {
       kind: "orbit",
       value: repos.length,
-      unit: t("repositories", "repositorios"),
-      headline: t("Repositories in the data", "Repositorios en los datos"),
+      unit: repos.length === 1 ? t("repository", "repositorio") : t("repositories", "repositorios"),
+      headline: activityOnly ? t("With recorded commits", "Con commits registrados") : t("Repositories in the data", "Repositorios en los datos"),
       caption: incomplete ? t("GitHub coverage is partial", "La cobertura de GitHub es parcial") : t("Based on available GitHub data", "Según los datos disponibles de GitHub"),
     },
   ];
 
-  if (evidence.users.length > 1) {
+  if (isTeam) {
     const activity = new Map<string, number>();
     for (const repo of repos) {
       for (const [login, commits] of Object.entries(repo.commitsByContributor ?? {})) {
@@ -130,7 +136,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         kind: "balance",
         title: [t("Builder", "Comparación"), t("comparison", "de actividad")],
         headline: commits,
-        caption: evidence.privateActivityLogin
+        caption: containsPrivateActivity && evidence.privateActivityLogin
           ? t("Commits by author; private commits only for the connected account", "Commits por autor; privados solo de la cuenta conectada")
           : t("Recorded commits by author", "Commits registrados por autor"),
         rows: builders.slice(i, i + rowsPerScene).map(({ login, commits }) => [login, number(commits)]),
@@ -144,7 +150,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
       kind: "burst",
       title: [t("Building", "Creando"), t("through the year", "durante el año")],
       value: number(activeDays),
-      unit: t("active days", "días de actividad"),
+      unit: activeDays === 1 ? t("active day", "día de actividad") : t("active days", "días de actividad"),
       caption: t("Estimated from GitHub activity", "Estimación según la actividad en GitHub"),
       note: t("An activity estimate", "Una estimación de actividad"),
     },
@@ -152,8 +158,8 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
       kind: "summary",
       title: [t("The year", "El año"), t("in review", "en cifras")],
       rows: [
-        [t("Repositories", "Repositorios"), number(repos.length)],
-        [t("Commits", "Commits"), number(totalCommits)],
+        [activityOnly ? t("Repos with recorded commits", "Repos con commits registrados") : t("Repositories", "Repositorios"), number(repos.length)],
+        [activityOnly ? t("Recorded commits", "Commits registrados") : t("Commits", "Commits"), number(totalCommits)],
         [t("Estimated active days", "Días activos estimados"), number(activeDays)],
         [t("Builders", "Personas"), number(evidence.users.length)],
       ],
@@ -169,13 +175,13 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const creator = evidence.users.map(({ login, name }) => name?.trim() || login).join(" + ");
 
   return {
-    ...(repos.some((repo) => repo.isPrivate) ? { containsPrivateActivity: true } : {}),
+    ...(containsPrivateActivity ? { containsPrivateActivity: true } : {}),
     language,
     creator: creator || t("Builder", "Perfil de GitHub"),
     year,
     period: t(`Jan — Dec ${year}`, `Ene — dic ${year}`),
     intro: repos.length === 1 ? t("1 repository", "1 repositorio") : t(`${number(repos.length)} repositories`, `${number(repos.length)} repositorios`),
-    intro2: evidence.rateLimited ? partialData : t("A year of building on GitHub", "Un año creando en GitHub"),
+    intro2: evidence.rateLimited ? partialData : isTeam ? t("With recorded team activity", "Con actividad registrada del equipo") : t("A year of building on GitHub", "Un año creando en GitHub"),
     groups,
     scenes,
   };
