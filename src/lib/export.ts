@@ -58,8 +58,19 @@ export function decodeShareHash(hash: string): StoryScript | null {
 }
 
 export function exportFilename(script: StoryScript, kind: "card" | "story" | "mp4" | "webm"): string {
-  const slug = (value: string, limit: number) => value.normalize("NFKD").replace(/\p{M}/gu, "")
-    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, limit).replace(/-+$/, "");
+  const encoder = new TextEncoder();
+  const slug = (value: string, limit: number) => {
+    const normalized = value.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").toLowerCase().normalize("NFC")
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-").replace(/^-+/, "");
+    let result = "";
+    let size = 0;
+    for (const character of normalized) {
+      size += encoder.encode(character).length;
+      if (size > limit) break;
+      result += character;
+    }
+    return result.replace(/-+$/, "");
+  };
   const creator = slug(script.creator, 64);
   const year = slug(script.year, 16);
   const suffix = { card: "card.png", story: "story.html", mp4: "video.mp4", webm: "video.webm" }[kind];

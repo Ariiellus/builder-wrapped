@@ -20,4 +20,14 @@ describe("exportFilename", () => {
     );
     expect(exportFilename({ ...script, creator: "✨" }, "story")).toBe("builder-wrapped-2025-story.html");
   });
+
+  it.each([["山田 がく", "山田-がく"], ["Леонид", "леонид"]])("preserves the non-Latin creator %s", (creator, slug) => {
+    expect(exportFilename({ ...script, creator }, "card")).toBe(`builder-wrapped-${slug}-2025-card.png`);
+  });
+
+  it("bounds Unicode filenames by complete characters within the byte limit", () => {
+    expect(exportFilename({ ...script, creator: "𠮷".repeat(70) }, "card")).toBe(
+      `builder-wrapped-${"𠮷".repeat(16)}-2025-card.png`,
+    );
+  });
 });
