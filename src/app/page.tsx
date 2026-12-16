@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { LandingForm } from "@/components/LandingForm";
 import { StoryPlayer } from "@/components/StoryPlayer";
+import { EXAMPLE_SCRIPT } from "@/lib/example-script";
 import type { StoryScript, WrappedApiResponse, WrappedRequest } from "@/lib/types";
 
 export default function HomePage() {
@@ -11,35 +12,60 @@ export default function HomePage() {
     request: WrappedRequest;
   } | null>(null);
   const [script, setScript] = useState<StoryScript | null>(null);
+  const [localWarning, setLocalWarning] = useState<string[]>([]);
 
   const handleComplete = (
     response: WrappedApiResponse,
     request: WrappedRequest,
   ) => {
     setResult({ response, request });
+    setLocalWarning([]);
     setScript(response.script);
   };
 
-  if (result && script) {
+  if (script) {
     return (
       <main className="min-h-screen bg-[#171522] text-white">
         <StoryPlayer
           script={script}
-          request={result.request}
-          warnings={result.response.warnings}
+          request={result?.request}
+          warnings={result?.response.warnings ?? localWarning}
           onScriptChange={setScript}
           onBack={() => {
             setResult(null);
             setScript(null);
+            setLocalWarning([]);
           }}
         />
       </main>
     );
   }
 
-  return (
-    <main className="min-h-screen bg-[#f6f5ef] text-[#15151a]">
-      <LandingForm onComplete={handleComplete} />
-    </main>
-  );
+  return <LandingForm
+    onComplete={handleComplete}
+    onImport={(imported) => {
+      setResult(null);
+      setLocalWarning([imported.language === "es" ? "Guion importado en este navegador. Los datos no se han verificado con GitHub." : "Script imported in this browser. Its data has not been verified with GitHub."]);
+      setScript(imported);
+    }}
+    onDemo={(language) => {
+      const demo = structuredClone(EXAMPLE_SCRIPT);
+      if (language === "en") {
+        demo.language = "en";
+        demo.period = "Jan — Dec 2025";
+        demo.intro = "3 example projects";
+        demo.intro2 = "A year of learning in public";
+        demo.groups[0] = { title: ["My three", "projects"], projects: [["Orilla", "A map of accessible beaches"], ["Lumbre", "Recipes to cook together"], ["Pausa", "A distraction-free reading timer"]] };
+        demo.scenes = demo.scenes.map((scene) => {
+          if (scene.kind === "months") return { ...scene, headline: "June was my best month.", caption: "I worked on three projects.", note: "18 commits in June" };
+          if (scene.kind === "rank") return { ...scene, unit: "estimated hours", headline: "My time by project" };
+          if (scene.kind === "summary") return { ...scene, title: ["That was", "my year."], rows: [["Projects", "3"], ["Commits", "120"], ["Estimated hours", "140"], ["Ideas to explore", "2"]] };
+          return scene;
+        });
+      }
+      setResult(null);
+      setLocalWarning([language === "es" ? "DEMO: proyectos y cifras ficticios; las horas son estimaciones de ejemplo, no inferidas de commits." : "DEMO: fictional projects and numbers; hours are example estimates, not inferred from commits."]);
+      setScript(demo);
+    }}
+  />;
 }
