@@ -154,6 +154,20 @@ describe("buildStoryScript", () => {
     expect(script.scenes.at(-1)).toMatchObject({ kind: "summary", note: label });
   });
 
+  it.each([
+    ["en", "Partial GitHub data"],
+    ["es", "Datos parciales de GitHub"],
+  ] as const)("labels incomplete upstream data in the %s summary card", (language, label) => {
+    const script = buildStoryScript({ ...evidence, upstreamIncomplete: true }, { ...request, language });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.scenes.at(-1)).toMatchObject({
+      kind: "summary",
+      rows: expect.arrayContaining([["Commits", "15"]]),
+      note: label,
+    });
+  });
+
   it("validates with sparse activity and zero-commit repositories", () => {
     const script = buildStoryScript({
       ...evidence,

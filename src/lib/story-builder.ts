@@ -160,7 +160,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         [t("Builders", "Personas"), number(usernames.length)],
       ],
       note: [
-        evidence.rateLimited ? partialData : null,
+        evidence.rateLimited || evidence.upstreamIncomplete ? partialData : null,
         repos.length > projects.length
           ? t(`${number(repos.length - projects.length)} more repositories not shown`, `${number(repos.length - projects.length)} repositorios más no mostrados`)
           : null,
