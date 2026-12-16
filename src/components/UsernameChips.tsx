@@ -65,7 +65,16 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
           className="min-w-24 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-[#95919e] disabled:opacity-50"
           onChange={(event) => { setDraft(event.target.value); setValidation(""); }}
           onBlur={() => add(draft)}
-          onPaste={(event) => { const value = event.clipboardData.getData("text"); if (/[\s,;]/.test(value)) { event.preventDefault(); add(value); } }}
+          onPaste={(event) => {
+            const value = event.clipboardData.getData("text");
+            if (/[\s,;]/.test(value)) {
+              event.preventDefault();
+              const input = event.currentTarget;
+              const candidate = draft.slice(0, input.selectionStart ?? draft.length) + value + draft.slice(input.selectionEnd ?? draft.length);
+              setDraft(candidate);
+              add(candidate);
+            }
+          }}
           onKeyDown={(event) => {
             if (["Enter", ",", ";", " "].includes(event.key) && draft.trim()) { event.preventDefault(); add(draft); }
             if (event.key === "Backspace" && !draft && usernames.length) { onChange(usernames.slice(0, -1)); setValidation(""); }
@@ -73,7 +82,7 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
         />
       </div>
       <p id={`${id}-hint`} className="mt-2.5 text-xs leading-relaxed text-[#716c7b]">{es ? "Enter o coma para añadir. Hasta 5 personas, una historia." : "Enter or comma to add. Up to 5 people, one story."}</p>
-      {message && <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-[#a71f39]">{message}</p>}
+      {message && <p id={`${id}-error`} role="alert" className="mt-2 break-words text-sm text-[#a71f39] [overflow-wrap:anywhere]">{message}</p>}
     </div>
   );
 });
