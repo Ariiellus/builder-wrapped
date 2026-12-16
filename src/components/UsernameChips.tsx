@@ -60,7 +60,7 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
   return (
     <div className="min-w-0">
       <label htmlFor={id} className="mb-2.5 flex items-center justify-between text-sm font-bold">
-        <span>{es ? "Tu GitHub username" : "Your GitHub username"}</span>
+        <span>{es ? "Usuarios de GitHub" : "GitHub usernames"}</span>
         <span className="text-xs font-normal text-[#625f6a]">{usernames.filter((name) => USERNAME.test(name)).length}/{MAX_USERNAMES}</span>
       </label>
       <div className={`flex min-h-16 w-full min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>

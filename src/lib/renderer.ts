@@ -573,7 +573,7 @@ function buildRenderer(d: StoryScript, scenes: RenderScene[]) {
         y = 986 + 120 * j;
       txt(name, 85, y, 47, 578, paper, "left", true);
       txt(
-        fmt(Math.round(value * v * 10) / 10) + s.suffix,
+        fmt(Math.round(value * v * 10) / 10) + (value === 1 && s.suffix === " commits" ? " commit" : s.suffix),
         939,
         y,
         48,
