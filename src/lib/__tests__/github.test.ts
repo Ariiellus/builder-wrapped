@@ -681,6 +681,8 @@ describe("/api/wrapped route", () => {
   it.each([
     [429, { "retry-after": "120", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "120"],
     [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1893456000" }, "Tue, 01 Jan 2030 00:00:00 GMT"],
+    [403, { "x-ratelimit-remaining": "1", "x-ratelimit-reset": "1893456000" }, null],
+    [429, { "x-ratelimit-remaining": "2", "x-ratelimit-reset": "1893456000" }, null],
     [429, {}, null],
   ] as const)("preserves available GitHub retry timing for upstream status %i", async (status, headers, retryAfter) => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "API rate limit exceeded" }, status, headers)));

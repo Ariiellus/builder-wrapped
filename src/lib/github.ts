@@ -298,7 +298,7 @@ async function githubGet<T>(
       if (parsedRemaining <= 0) {
         state.rateLimited = true;
       }
-      if (parsedRemaining <= 2) {
+      if (parsedRemaining === 0) {
         const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
         if (reset > state.now() && Number.isFinite(new Date(reset).getTime())) {
           state.rateLimitResetAt = Math.max(state.rateLimitResetAt ?? 0, reset);
