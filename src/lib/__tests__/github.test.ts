@@ -375,6 +375,32 @@ describe("fetchGitHubEvidence", () => {
     expect(callCount).toBeGreaterThan(callsAfterFirst);
   });
 
+  it("excludes repositories created after the chosen year and reports inventory truncation", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice", { public_repos: 250 }));
+      if (url.includes("/users/alice/repos")) {
+        const page = Number(new URL(url).searchParams.get("page"));
+        const repos = Array.from({ length: 100 }, (_, index) =>
+          makeRepo("alice", `repo-${page}-${index}`, {
+            created_at: "2026-01-01T00:00:00Z",
+            pushed_at: "2026-01-02T00:00:00Z",
+          }),
+        );
+        if (page === 2) repos[0] = makeRepo("alice", "existed-in-2025");
+        return jsonResponse(repos);
+      }
+      if (url.includes("/repos/alice/existed-in-2025/commits")) return jsonResponse([]);
+      throw new Error(`Unexpected GitHub URL: ${url}`);
+    });
+    const evidence = await fetchGitHubEvidence(
+      { usernames: ["alice"], year: 2025, language: "en" },
+      { fetchImpl: fetchMock as unknown as typeof fetch },
+    );
+    expect(evidence.repos.map((repo) => repo.name)).toEqual(["existed-in-2025"]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(evidence.coverageNote).toContain("Repository totals are partial");
+  });
+
   it("caches public responses within TTL and uses process.env.GITHUB_TOKEN", async () => {
     process.env.GITHUB_TOKEN = "ghp_server_env_token";
     let nowMs = 1_000_000;

@@ -103,12 +103,17 @@ describe("buildStoryScript", () => {
     }, request);
 
     expect(validateStoryScript(script)).toEqual({ ok: true });
-    expect(script.groups.map((group) => group.projects.length)).toEqual([5, 5, 2]);
+    expect(script.groups.map((group) => group.projects.length)).toEqual([5, 5]);
     const projects = script.groups.flatMap((group) => group.projects);
-    expect(new Set(projects.map(([name]) => name.toLowerCase())).size).toBe(12);
+    expect(new Set(projects.map(([name]) => name.toLowerCase())).size).toBe(10);
     expect(projects.every(([name, description]) => name.length <= 23 && description.length <= 37)).toBe(true);
     expect(script.scenes.find((scene) => scene.kind === "rank")).toMatchObject({
       rows: projects.slice(0, 5).map(([name], index) => [name, 11 - index]),
+    });
+    expect(script.intro).toBe("12 repositories");
+    expect(script.scenes.at(-1)).toMatchObject({
+      rows: expect.arrayContaining([["Repositories", "12"]]),
+      note: "2 more repositories not shown",
     });
   });
 

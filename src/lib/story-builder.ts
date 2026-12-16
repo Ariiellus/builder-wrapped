@@ -34,7 +34,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const activeDays = count(evidence.activeDaysEstimate);
   const repos = [...evidence.repos].sort((a, b) => count(b.commitsInYear) - count(a.commitsInYear));
   const usedNames = new Set<string>();
-  const projects = repos.map((repo) => {
+  const projects = repos.slice(0, 10).map((repo) => {
     const name = repo.name.trim() || t("Repository", "Repositorio");
     let label = clip(name, 23);
     for (let i = 2; usedNames.has(label.toLowerCase()); i++) {
@@ -153,7 +153,12 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
         [t("Estimated active days", "Días activos estimados"), number(activeDays)],
         [t("Builders", "Personas"), number(usernames.length)],
       ],
-      note: evidence.rateLimited ? partialData : `Builder Wrapped ${year}`,
+      note: [
+        evidence.rateLimited ? partialData : null,
+        repos.length > projects.length
+          ? t(`${number(repos.length - projects.length)} more repositories not shown`, `${number(repos.length - projects.length)} repositorios más no mostrados`)
+          : null,
+      ].filter(Boolean).join(" · ") || `Builder Wrapped ${year}`,
     },
   );
 
