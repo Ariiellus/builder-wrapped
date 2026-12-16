@@ -44,15 +44,15 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
 
   const message = validation || error;
   return (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={id} className="mb-2.5 flex items-center justify-between text-sm font-bold">
         <span>{es ? "Tu GitHub username" : "Your GitHub username"}</span>
         <span className="text-xs font-normal text-[#625f6a]">{usernames.length}/{MAX_USERNAMES}</span>
       </label>
-      <div className={`flex min-h-16 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>
+      <div className={`flex min-h-16 w-full min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>
         {usernames.map((username) => (
-          <span key={username.toLowerCase()} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-[#eee8ff] py-1.5 pl-2.5 pr-1 text-sm font-semibold text-[#4820b0]">
-            <span className="truncate">@{username}</span>
+          <span key={username.toLowerCase()} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-[#eee8ff] py-1.5 pl-2.5 pr-1 text-sm font-semibold text-[#4820b0]">
+            <span className="min-w-0 truncate" title={`@${username}`}>@{username}</span>
             <button type="button" disabled={disabled} onClick={() => { onChange(usernames.filter((name) => name !== username)); setValidation(""); }} aria-label={`${es ? "Quitar" : "Remove"} ${username}`} className="flex size-7 shrink-0 items-center justify-center rounded-md text-lg leading-none hover:bg-[#cabaff] focus-visible:outline-2 focus-visible:outline-[#5a2bde] disabled:opacity-40">×</button>
           </span>
         ))}

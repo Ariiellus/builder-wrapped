@@ -170,8 +170,8 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       </header>
 
       <main id="main" className="mx-auto max-w-[1160px] px-5 pb-12 pt-8 sm:px-10 sm:pt-14 lg:pt-12">
-        <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
-          <section aria-labelledby="landing-title">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-16">
+          <section aria-labelledby="landing-title" className="min-w-0">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d9d6df] px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.12em]"><span className="size-1.5 rounded-full bg-[#5a2bde]" />{es ? "HECHO POR TI. CONTADO POR TUS REPOS." : "BUILT BY YOU. TOLD BY YOUR REPOS."}</div>
             <h1 id="landing-title" className="text-[clamp(3.2rem,7vw,5.6rem)] font-extrabold leading-[0.97] tracking-[-0.065em]">{es ? "Tu año." : "Your year."}<br /><span className="text-[#5a2bde]">{es ? "Hecho código." : "In code."}</span></h1>
             <p className="mb-8 mt-6 max-w-[420px] text-base leading-relaxed text-[#716c7b]">{es ? "Las ideas que lanzaste. Lo que aprendiste. Todo lo que construiste, en una historia que merece compartirse." : "The ideas you shipped. The things you learned. Everything you built, in a story worth sharing."}</p>
