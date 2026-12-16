@@ -110,8 +110,8 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   if (usernames.length > 1) {
     const activity = new Map<string, number>();
     for (const repo of repos) {
-      const owner = repo.owner.toLowerCase();
-      activity.set(owner, (activity.get(owner) ?? 0) + count(repo.commitsInYear));
+      const login = (repo.isPrivate ? evidence.privateActivityLogin : repo.owner)?.toLowerCase();
+      if (login) activity.set(login, (activity.get(login) ?? 0) + count(repo.commitsInYear));
     }
     const builders = usernames
       .map((username) => ({ username, commits: activity.get(username.toLowerCase()) ?? 0 }))
@@ -121,7 +121,9 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
       kind: "balance",
       title: [t("Builder", "Comparación"), t("comparison", "de actividad")],
       headline: commits,
-      caption: t("Recorded commits in owned repositories", "Commits registrados en repositorios propios"),
+      caption: evidence.privateActivityLogin
+        ? t("Public commits in owned repos; private commits for the connected account only", "Commits públicos en repos propios; privados solo de la cuenta conectada")
+        : t("Recorded commits in owned repositories", "Commits registrados en repositorios propios"),
       rows: [
         [first.username, number(first.commits)],
         builders.length === 2
@@ -158,6 +160,7 @@ export function buildStoryScript(evidence: GitHubEvidence, req: WrappedRequest):
   const creator = usernames.map((username) => profiles.get(username.toLowerCase())?.name?.trim() || username).join(" + ");
 
   return {
+    ...(repos.some((repo) => repo.isPrivate) ? { containsPrivateActivity: true } : {}),
     language,
     creator: creator || t("Builder", "Perfil de GitHub"),
     year,

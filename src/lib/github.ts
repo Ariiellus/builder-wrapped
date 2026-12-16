@@ -51,8 +51,6 @@ export class GitHubApiError extends Error {
 export interface GitHubFetchOptions {
   /** User-supplied GitHub OAuth token or PAT (enables private repo access for the token owner). */
   token?: string;
-  /** Optional authenticated login if already resolved by caller. */
-  viewerLogin?: string;
   /** Include private repositories when a user token is provided (defaults to true when user token is set). */
   includePrivate?: boolean;
   /** Bypass in-memory cache (always bypassed when a user token is provided). */
@@ -91,6 +89,7 @@ interface RawGitHubRepo {
   topics?: string[];
   fork?: boolean;
   private?: boolean;
+  visibility?: string;
   homepage?: string | null;
   html_url?: string;
 }
@@ -334,8 +333,8 @@ function buildCoverageNote(params: {
   if (privateRepoCount > 0) {
     parts.push(
       language === "en"
-        ? `Includes private activity across ${privateRepoCount} private ${privateRepoCount === 1 ? "repository" : "repositories"}.`
-        : `Incluye actividad privada en ${privateRepoCount} ${privateRepoCount === 1 ? "repositorio privado" : "repositorios privados"}.`,
+        ? `Includes data from ${privateRepoCount} private ${privateRepoCount === 1 ? "repository" : "repositories"}; only the connected account’s private commits count.`
+        : `Incluye datos de ${privateRepoCount} ${privateRepoCount === 1 ? "repositorio privado" : "repositorios privados"}; solo cuentan los commits privados de la cuenta conectada.`,
     );
   }
 
@@ -425,7 +424,7 @@ export async function fetchGitHubEvidence(
       fetchImpl,
       state,
     );
-    if (meRes.status === 401) {
+    if (meRes.status === 401 || (meRes.status === 403 && !meRes.rateLimited)) {
       throw new GitHubApiError(
         "GitHub token is invalid or expired",
         401,
@@ -439,14 +438,11 @@ export async function fetchGitHubEvidence(
         "RATE_LIMITED",
       );
     }
-    if (meRes.ok && meRes.data?.login) {
-      authUser = mapUserProfile(meRes.data);
-      if (usernames.length === 0) {
-        usernames = [authUser.login];
-      }
-    } else if (options.viewerLogin && usernames.length === 0) {
-      usernames = normalizeUsernames([options.viewerLogin]);
+    if (!meRes.ok || !meRes.data?.login) {
+      throw new GitHubApiError("Could not verify GitHub account", 502, "UPSTREAM_ERROR");
     }
+    authUser = mapUserProfile(meRes.data);
+    if (usernames.length === 0) usernames = [authUser.login];
   }
 
   if (usernames.length === 0) {
@@ -460,7 +456,7 @@ export async function fetchGitHubEvidence(
   // 2. Fetch user profiles
   const users: GitHubUserProfile[] = [];
   const missingUsers: string[] = [];
-  const authLoginLower = (authUser?.login ?? options.viewerLogin)?.toLowerCase();
+  const authLoginLower = authUser?.login.toLowerCase();
 
   await runWithConcurrency(usernames, CONCURRENCY_LIMIT, async (username) => {
     if (authUser && username.toLowerCase() === authUser.login.toLowerCase()) {
@@ -544,9 +540,11 @@ export async function fetchGitHubEvidence(
 
       for (const raw of res.data) {
         if (!raw?.full_name) continue;
+        const isPrivate = Boolean(raw.private || raw.visibility === "private" || raw.visibility === "internal");
+        if (isPrivate && !isViewer) continue;
         const key = raw.full_name.toLowerCase();
         if (!repoMap.has(key)) {
-          repoMap.set(key, { raw, isPrivate: Boolean(raw.private) });
+          repoMap.set(key, { raw, isPrivate });
         }
       }
 
@@ -564,45 +562,34 @@ export async function fetchGitHubEvidence(
     }
   });
 
-  // Build repo summaries (mark private repos with isPrivate: true while staying
-  // structurally compatible with GitHubRepoSummary in src/lib/types.ts)
-  let privateRepoCount = 0;
-  const repoEntries: Array<{
-    summary: GitHubRepoSummary & { isPrivate?: boolean };
-    isPrivate: boolean;
-  }> = [];
+  const repoEntries: GitHubRepoSummary[] = [];
 
   for (const { raw, isPrivate } of repoMap.values()) {
-    if (isPrivate) privateRepoCount += 1;
     const owner = raw.owner?.login ?? raw.full_name.split("/")[0] ?? "";
     repoEntries.push({
-      isPrivate,
-      summary: {
-        fullName: raw.full_name,
-        name: raw.name,
-        owner,
-        description: raw.description ?? null,
-        language: raw.language ?? null,
-        stars: Number.isFinite(raw.stargazers_count)
-          ? Number(raw.stargazers_count)
-          : 0,
-        forks: Number.isFinite(raw.forks_count) ? Number(raw.forks_count) : 0,
-        createdAt: raw.created_at ?? "",
-        pushedAt: raw.pushed_at ?? raw.created_at ?? "",
-        topics: Array.isArray(raw.topics) ? raw.topics : [],
-        isFork: Boolean(raw.fork),
-        homepage: raw.homepage || null,
-        htmlUrl: raw.html_url ?? `https://github.com/${raw.full_name}`,
-        commitsInYear: 0,
-        monthlyCommits: createEmptyMonthlyCounts(),
-        ...(isPrivate ? { isPrivate: true } : {}),
-      },
+      fullName: raw.full_name,
+      name: raw.name,
+      owner,
+      description: raw.description ?? null,
+      language: raw.language ?? null,
+      stars: Number.isFinite(raw.stargazers_count)
+        ? Number(raw.stargazers_count)
+        : 0,
+      forks: Number.isFinite(raw.forks_count) ? Number(raw.forks_count) : 0,
+      createdAt: raw.created_at ?? "",
+      pushedAt: raw.pushed_at ?? raw.created_at ?? "",
+      topics: Array.isArray(raw.topics) ? raw.topics : [],
+      isFork: Boolean(raw.fork),
+      homepage: raw.homepage || null,
+      htmlUrl: raw.html_url ?? `https://github.com/${raw.full_name}`,
+      commitsInYear: 0,
+      monthlyCommits: createEmptyMonthlyCounts(),
+      ...(isPrivate ? { isPrivate: true } : {}),
     });
   }
 
   // 4. Select candidate repos that could have commits in req.year
   const candidateRepos = repoEntries
-    .map((e) => e.summary)
     .filter((repo) => {
       const createdYear = parseYearFromIso(repo.createdAt);
       const pushedYear = parseYearFromIso(repo.pushedAt);
@@ -645,8 +632,9 @@ export async function fetchGitHubEvidence(
       return;
     }
 
-    const authorParam = singleAuthorLogin
-      ? `&author=${encodeURIComponent(singleAuthorLogin)}`
+    const author = repo.isPrivate ? authUser?.login : singleAuthorLogin;
+    const authorParam = author
+      ? `&author=${encodeURIComponent(author)}`
       : "";
     const repoOwnedByRequested = requestedLoginSet.has(repo.owner.toLowerCase());
 
@@ -674,7 +662,9 @@ export async function fetchGitHubEvidence(
       for (const item of res.data) {
         if (!item?.sha) continue;
 
-        if (!singleAuthorLogin) {
+        if (repo.isPrivate) {
+          if (item.author?.login?.toLowerCase() !== authLoginLower) continue;
+        } else if (!singleAuthorLogin) {
           const authorLogin = item.author?.login?.toLowerCase();
           const committerLogin = item.committer?.login?.toLowerCase();
           const matchesUser =
@@ -714,7 +704,7 @@ export async function fetchGitHubEvidence(
   });
 
   // 6. Aggregate languages & sort repos
-  const repos = repoEntries.map((e) => e.summary);
+  const repos = repoEntries;
   repos.sort((a, b) => {
     if (b.commitsInYear !== a.commitsInYear) {
       return b.commitsInYear - a.commitsInYear;
@@ -748,6 +738,7 @@ export async function fetchGitHubEvidence(
 
   const totalCommits = globalMonthly.reduce((sum, n) => sum + n, 0);
 
+  const privateRepoCount = repos.filter((repo) => repo.isPrivate).length;
   const coverageNote = buildCoverageNote({
     language: req.language,
     privateRepoCount,
@@ -767,6 +758,7 @@ export async function fetchGitHubEvidence(
     languageBreakdown,
     activeDaysEstimate: activeDays.size,
     rateLimited: state.rateLimited,
+    ...(authUser && privateRepoCount > 0 ? { privateActivityLogin: authUser.login } : {}),
     ...(coverageNote ? { coverageNote } : {}),
   };
 
