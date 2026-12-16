@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import GitHubConnectButton from "@/components/GitHubConnectButton";
 import { LandingForm } from "@/components/LandingForm";
 import { StoryPlayer } from "@/components/StoryPlayer";
 import { EXAMPLE_SCRIPT } from "@/lib/example-script";
+import { decodeShareHash } from "@/lib/export";
 import type { StoryScript, WrappedApiResponse, WrappedRequest } from "@/lib/types";
 
 export default function HomePage() {
@@ -13,6 +15,24 @@ export default function HomePage() {
   } | null>(null);
   const [script, setScript] = useState<StoryScript | null>(null);
   const [localWarning, setLocalWarning] = useState<string[]>([]);
+
+  useEffect(() => {
+    const loadFromHash = () => {
+      try {
+        const shared = decodeShareHash(window.location.hash);
+        if (shared) {
+          setResult(null);
+          setLocalWarning([]);
+          setScript(shared);
+        }
+      } catch {
+        // Invalid hash handled gracefully by staying on landing
+      }
+    };
+    loadFromHash();
+    window.addEventListener("hashchange", loadFromHash);
+    return () => window.removeEventListener("hashchange", loadFromHash);
+  }, []);
 
   const handleComplete = (
     response: WrappedApiResponse,
@@ -43,6 +63,7 @@ export default function HomePage() {
 
   return <LandingForm
     onComplete={handleComplete}
+    authSlot={(language) => <GitHubConnectButton language={language} />}
     onImport={(imported) => {
       setResult(null);
       setLocalWarning([imported.language === "es" ? "Guion importado en este navegador. Los datos no se han verificado con GitHub." : "Script imported in this browser. Its data has not been verified with GitHub."]);

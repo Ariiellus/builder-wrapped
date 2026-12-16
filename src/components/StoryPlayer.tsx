@@ -40,7 +40,7 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
   const position = useRef(0.68);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const en = story.language === "en";
-  const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (en ? "Your year" : "Tu año") : "title" in scene ? scene.title.join(" ") : "headline" in scene ? scene.headline : scene.kind), [scenes, en]);
+  const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (en ? "Your year" : "Tu año") : "title" in scene ? scene.title.join(" ") : scene.headline), [scenes, en]);
 
   useEffect(() => { setStory(script); setChapterIndex(0); position.current = 0.68; setPlaying(false); }, [script]);
   useEffect(() => {
@@ -79,7 +79,6 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
     const draw = () => {
       ctx.save();
       try {
-        ctx.scale(canvas.width / CANVAS_WIDTH, canvas.height / CANVAS_HEIGHT);
         renderSceneFrame(ctx, story, scenes, chapterIndex, Math.round(localFrame));
       } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not render story."); setPlaying(false); }
       finally { ctx.restore(); }

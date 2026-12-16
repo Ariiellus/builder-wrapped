@@ -9,7 +9,7 @@ function createRenderer(script: StoryScript) {
   const chapters = scenes.map((scene, index) => {
     const title = scene.kind === "intro" ? `${script.creator} · ${script.year}`
       : "title" in scene ? scene.title.join(" ")
-      : "headline" in scene ? scene.headline : scene.kind;
+      : scene.headline;
     const chapter = { index, title, frames: scene.frames, fromFrame: cursor, durationSeconds: scene.frames / FPS };
     cursor += scene.frames;
     return chapter;
