@@ -17,7 +17,8 @@ type Props = {
 
 const copy = {
   es: {
-    connect: "Conectar GitHub para incluir repos privados",
+    connect: "Conectar con GitHub",
+    pasteToken: "Usar un token en su lugar",
     disconnect: "Desconectar",
     connected: "Acceso privado conectado como",
     setup: "El acceso privado aún no está configurado. Puedes continuar con repos públicos.",
@@ -31,12 +32,14 @@ const copy = {
     connecting: "Conectando…",
     disconnecting: "Desconectando…",
     oauthError: "No se pudo conectar GitHub. Inténtalo de nuevo o continúa con repos públicos.",
+    statusError: "No pudimos comprobar la conexión con GitHub. Recarga la página para intentarlo de nuevo.",
     invalidToken: "GitHub no aceptó el token. Comprueba que esté activo y vuelve a intentarlo.",
     unavailable: "No se pudo verificar el token. Inténtalo de nuevo.",
     disconnectError: "No se pudo desconectar GitHub. Inténtalo de nuevo.",
   },
   en: {
-    connect: "Connect GitHub to include private repos",
+    connect: "Connect with GitHub",
+    pasteToken: "Use a token instead",
     disconnect: "Disconnect",
     connected: "Private access connected as",
     setup: "Private access isn't configured yet. You can continue with public repos.",
@@ -50,6 +53,7 @@ const copy = {
     connecting: "Connecting…",
     disconnecting: "Disconnecting…",
     oauthError: "Couldn't connect to GitHub. Try again or continue with public repos.",
+    statusError: "Couldn't check your GitHub connection. Reload the page to try again.",
     invalidToken: "GitHub didn't accept the token. Check that it's active and try again.",
     unavailable: "Couldn't verify the token. Try again.",
     disconnectError: "Couldn't disconnect GitHub. Try again.",
@@ -61,7 +65,7 @@ const button = "rounded-full border-2 border-[#15151a] bg-[#f6f5ef] px-4 py-2 fo
 export default function GitHubConnectButton({ onConnected, language = "es" }: Props) {
   const t = copy[language];
   const [status, setStatus] = useState<SessionStatus | null>(null);
-  const [error, setError] = useState<"oauthError" | "disconnectError" | null>(null);
+  const [error, setError] = useState<"oauthError" | "disconnectError" | "statusError" | null>(null);
   const [tokenError, setTokenError] = useState<"invalidToken" | "unavailable" | null>(null);
   const [busy, setBusy] = useState(false);
   const [returnTo, setReturnTo] = useState("/");
@@ -85,7 +89,7 @@ export default function GitHubConnectButton({ onConnected, language = "es" }: Pr
       })
       .then(setStatus)
       .catch(() => {
-        if (!controller.signal.aborted) setError("oauthError");
+        if (!controller.signal.aborted) setError("statusError");
       });
     return () => controller.abort();
   }, []);
@@ -154,16 +158,20 @@ export default function GitHubConnectButton({ onConnected, language = "es" }: Pr
             {busy ? t.disconnecting : t.disconnect}
           </button>
         </div>
-      ) : status?.oauthConfigured ? (
-        <a className={`inline-flex ${button}`} href={`/api/auth/github/login?returnTo=${encodeURIComponent(returnTo)}`}>
-          {t.connect}
-        </a>
-      ) : status?.tokenConfigured ? (
+      ) : status?.oauthConfigured || status?.tokenConfigured ? (
         <>
-          <button type="button" className={button} onClick={() => dialog.current?.showModal()}>
-            {t.connect}
-          </button>
-          {createPortal(
+          <div className="flex flex-wrap items-center gap-2">
+            {status.oauthConfigured && <a className={`inline-flex ${button}`} href={`/api/auth/github/login?returnTo=${encodeURIComponent(returnTo)}`} onClick={(event) => {
+              const { pathname, search, hash } = window.location;
+              event.currentTarget.href = `/api/auth/github/login?returnTo=${encodeURIComponent(pathname + search + hash)}`;
+            }}>
+              {t.connect}
+            </a>}
+            {status.tokenConfigured && <button type="button" className={status.oauthConfigured ? "min-h-11 px-2 font-semibold text-[#5a2bde] underline" : button} onClick={() => dialog.current?.showModal()}>
+              {status.oauthConfigured ? t.pasteToken : t.title}
+            </button>}
+          </div>
+          {status.tokenConfigured && createPortal(
             <dialog
               ref={dialog}
               aria-label={t.title}
