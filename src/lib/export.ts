@@ -32,26 +32,62 @@ function createRenderer(script: StoryScript) {
   };
 }
 
+const MAX_SHARE_BYTES = 150_000;
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
 /** A self-contained URL: the script stays in the fragment, never an API query. */
-export function createShareUrl(script: StoryScript, base = window.location.href): string {
+export async function createShareUrl(script: StoryScript, base = window.location.href): Promise<string> {
   validateScript(script);
   if (script.containsPrivateActivity) {
     throw new Error(script.language === "en" ? "Private stories can’t be shared by link." : "Las historias privadas no se pueden compartir por enlace.");
   }
   const bytes = new TextEncoder().encode(JSON.stringify(script));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  if (bytes.length > MAX_SHARE_BYTES) throw new Error("This story link is too large.");
+  let encoded = encodeBase64Url(bytes);
+  if (typeof CompressionStream !== "undefined") {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+    const compressed = `gz.${encodeBase64Url(new Uint8Array(await new Response(stream).arrayBuffer()))}`;
+    if (compressed.length < encoded.length) encoded = compressed;
+  }
   const url = new URL(base);
-  url.hash = `story=${btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+  url.hash = `story=${encoded}`;
   return url.href;
 }
 
-export function decodeShareHash(hash: string): StoryScript | null {
+export async function decodeShareHash(hash: string): Promise<StoryScript | null> {
   const encoded = new URLSearchParams(hash.replace(/^#/, "")).get("story");
   if (!encoded) return null;
-  if (encoded.length > 200_000) throw new Error("This story link is too large.");
-  const binary = atob(encoded.replaceAll("-", "+").replaceAll("_", "/"));
-  const script: StoryScript = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+  if (encoded.length > MAX_SHARE_BYTES * 4 / 3) throw new Error("This story link is too large.");
+  const compressed = encoded.startsWith("gz.");
+  const payload = compressed ? encoded.slice(3) : encoded;
+  const binary = atob(payload.replaceAll("-", "+").replaceAll("_", "/"));
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let json = "";
+  if (compressed) {
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_SHARE_BYTES) throw new Error("This story link is too large.");
+        json += decoder.decode(value, { stream: true });
+      }
+      json += decoder.decode();
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  } else {
+    json = decoder.decode(bytes);
+  }
+  const script: StoryScript = JSON.parse(json);
   validateScript(script);
   if (script.containsPrivateActivity) return null;
   return script;
@@ -75,6 +111,15 @@ export function exportFilename(script: StoryScript, kind: "card" | "story" | "mp
   const year = slug(script.year, 16);
   const suffix = { card: "card.png", story: "story.html", mp4: "video.mp4", webm: "video.webm" }[kind];
   return ["builder-wrapped", creator, year, suffix].filter(Boolean).join("-");
+}
+
+export function clearShareUrl(base: string): string {
+  const url = new URL(base);
+  const hash = new URLSearchParams(url.hash.slice(1));
+  if (!hash.has("story")) return base;
+  hash.delete("story");
+  url.hash = hash.toString();
+  return url.href;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

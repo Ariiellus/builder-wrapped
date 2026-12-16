@@ -852,7 +852,7 @@ describe("/api/wrapped route", () => {
     expect(privateResult.evidence.totalCommits).toBe(2);
     expect(privateResult.evidence.repos.map((repo: { name: string }) => repo.name).sort()).toEqual(["demo", "unreleased"]);
     expect(privateResult.script.scenes.find((scene: { kind: string }) => scene.kind === "balance").rows).toEqual([["alice", "1"], ["bob", "1"]]);
-    expect(() => createShareUrl(privateResult.script, origin)).toThrow(/private stories/i);
+    await expect(createShareUrl(privateResult.script, origin)).rejects.toThrow(/private stories/i);
 
     fetchMock.mockClear();
     const other = await GET(new Request(`${origin}/api/wrapped?users=bob&year=2025&lang=en`, { headers: { cookie } }));
@@ -868,8 +868,8 @@ describe("/api/wrapped route", () => {
     const publicResponse = await GET(new Request(comparisonUrl));
     const publicResult = await publicResponse.json();
     expect(publicResult.evidence.totalCommits).toBe(1);
-    const publicUrl = new URL(createShareUrl(publicResult.script, origin));
-    expect(decodeShareHash(publicUrl.hash)).toEqual(publicResult.script);
+    const publicUrl = new URL(await createShareUrl(publicResult.script, origin));
+    await expect(decodeShareHash(publicUrl.hash)).resolves.toEqual(publicResult.script);
     expect(JSON.stringify(publicResult)).not.toMatch(/unreleased|internal-roadmap/);
   });
 
