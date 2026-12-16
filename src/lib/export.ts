@@ -61,7 +61,7 @@ export function exportFilename(script: StoryScript, kind: "card" | "story" | "mp
   const encoder = new TextEncoder();
   const slug = (value: string, limit: number) => {
     const normalized = value.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").toLowerCase().normalize("NFC")
-      .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-").replace(/^-+/, "");
+      .replace(/\p{Variation_Selector}/gu, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, "-").replace(/^-+/, "");
     let result = "";
     let size = 0;
     for (const character of normalized) {
@@ -69,7 +69,7 @@ export function exportFilename(script: StoryScript, kind: "card" | "story" | "mp
       if (size > limit) break;
       result += character;
     }
-    return result.replace(/-+$/, "");
+    return /[\p{L}\p{N}]/u.test(result) ? result.replace(/-+$/, "") : "";
   };
   const creator = slug(script.creator, 64);
   const year = slug(script.year, 16);

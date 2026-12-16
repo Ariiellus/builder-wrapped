@@ -30,4 +30,12 @@ describe("exportFilename", () => {
       `builder-wrapped-${"𠮷".repeat(16)}-2025-card.png`,
     );
   });
+
+  it.each(["❤️", "👩‍❤️‍👩", "\u0301"])("falls back when %s has no letters or numbers", (creator) => {
+    expect(exportFilename({ ...script, creator }, "story")).toBe("builder-wrapped-2025-story.html");
+  });
+
+  it("strips emoji variation selectors from an otherwise valid name", () => {
+    expect(exportFilename({ ...script, creator: "Ada ❤️" }, "card")).toBe("builder-wrapped-ada-2025-card.png");
+  });
 });
