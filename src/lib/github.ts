@@ -1,3 +1,4 @@
+import { getCache } from "@vercel/functions";
 import type {
   GitHubEvidence,
   GitHubRepoSummary,
@@ -11,6 +12,7 @@ const GITHUB_API_BASE = "https://api.github.com";
 const USERNAME_REGEX = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
 const MAX_USERNAMES = 10;
 const CACHE_TTL_MS = 10 * 60 * 1000;
+const RUNTIME_CACHE_TTL_SECONDS = 60 * 60;
 const MAX_CACHE_ENTRIES = 200;
 const CONCURRENCY_LIMIT = 6;
 
@@ -56,7 +58,7 @@ export interface GitHubFetchOptions {
   token?: string;
   /** Include private repositories when a user token is provided (defaults to true when user token is set). */
   includePrivate?: boolean;
-  /** Bypass in-memory cache (always bypassed when a user token is provided). */
+  /** Bypass both public evidence caches. */
   bypassCache?: boolean;
   /** Custom fetch implementation for testing. */
   fetchImpl?: typeof fetch;
@@ -109,6 +111,7 @@ interface RawGitHubCommit {
 }
 
 const evidenceCache = new Map<string, CacheEntry>();
+const runtimeCache = getCache({ namespace: "wrapped-public-v1" });
 
 export function clearGitHubCache(): void {
   evidenceCache.clear();
@@ -163,9 +166,17 @@ function getCacheKey(
   usernames: readonly string[],
   year: number,
   language: WrappedLanguage,
+  expandedBudget: boolean,
 ): string {
-  const logins = usernames.map((u) => u.toLowerCase());
-  return `${year}:${language}:${logins.join(",")}`;
+  const logins = usernames.map((u) => u.toLowerCase()).sort();
+  return `${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
+}
+
+function orderUserProfiles(users: GitHubUserProfile[], usernames: readonly string[]): void {
+  const order = new Map(usernames.map((login, index) => [login.toLowerCase(), index]));
+  users.sort((a, b) =>
+    (order.get(a.login.toLowerCase()) ?? Infinity) -
+    (order.get(b.login.toLowerCase()) ?? Infinity));
 }
 
 function readFromCache(key: string, nowMs: number): GitHubEvidence | null {
@@ -240,6 +251,7 @@ interface GitHubClientState {
   rateLimited: boolean;
   rateLimitRemaining: number | null;
   retryAfter?: string;
+  incomplete: boolean;
 }
 
 interface RequestResult<T> {
@@ -252,7 +264,7 @@ interface RequestResult<T> {
 
 async function githubGet<T>(
   path: string,
-  token: string | undefined,
+  authorization: string | undefined,
   fetchImpl: typeof fetch,
   state: GitHubClientState,
 ): Promise<RequestResult<T>> {
@@ -261,8 +273,8 @@ async function githubGet<T>(
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "builder-wrapped-web",
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (authorization) {
+    headers.Authorization = authorization;
   }
 
   let response: Response;
@@ -331,6 +343,17 @@ async function githubGet<T>(
   return { ok: false, status: response.status, data: null, rateLimited: false };
 }
 
+function getPublicAuthorization(): string | undefined {
+  const token = process.env.GITHUB_TOKEN?.trim();
+  if (token) return `Bearer ${token}`;
+
+  const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+  const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+  if (clientId && clientSecret) {
+    return `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+  }
+}
+
 function buildCoverageNote(params: {
   language: WrappedLanguage;
   privateRepoCount: number;
@@ -339,7 +362,7 @@ function buildCoverageNote(params: {
   skippedCandidateRepos: number;
   truncatedCommitRepos: number;
   scannedRepoCount: number;
-  rateLimited: boolean;
+  incomplete: boolean;
 }): string | undefined {
   const {
     language,
@@ -349,7 +372,7 @@ function buildCoverageNote(params: {
     skippedCandidateRepos,
     truncatedCommitRepos,
     scannedRepoCount,
-    rateLimited,
+    incomplete,
   } = params;
   const parts: string[] = [];
 
@@ -392,8 +415,10 @@ function buildCoverageNote(params: {
     );
   }
 
-  if (rateLimited && parts.length === 0) {
-    return undefined;
+  if (incomplete) {
+    parts.push(language === "en"
+      ? "Some GitHub activity could not be scanned."
+      : "No se pudo consultar toda la actividad de GitHub.");
   }
 
   return parts.length > 0 ? parts.join(" ") : undefined;
@@ -409,7 +434,7 @@ function organizationNotice(login: string, language: WrappedLanguage): string {
  * Fetches GitHub profiles, repositories, and yearly/monthly commit activity
  * for 1–10 usernames. Supports optional user-supplied GitHub tokens to include
  * private repositories for the authenticated user, falling back to
- * `process.env.GITHUB_TOKEN` or unauthenticated public API requests.
+ * server credentials or unauthenticated public API requests.
  */
 export async function fetchGitHubEvidence(
   req: WrappedRequest,
@@ -419,9 +444,9 @@ export async function fetchGitHubEvidence(
   const nowFn = options.now ?? Date.now;
 
   const userToken = options.token?.trim() || undefined;
-  const envToken = process.env.GITHUB_TOKEN?.trim() || undefined;
-  const effectiveToken = userToken ?? envToken;
-  const hasAuthToken = Boolean(effectiveToken);
+  const authorization = userToken ? `Bearer ${userToken}` : getPublicAuthorization();
+  // Keep the public OAuth app scan budget small even with a larger hourly quota.
+  const expandedBudget = authorization?.startsWith("Bearer ") ?? false;
   const isUserToken = Boolean(userToken);
   const includePrivate = isUserToken && (options.includePrivate ?? true);
 
@@ -435,15 +460,27 @@ export async function fetchGitHubEvidence(
     );
   }
 
-  // Never serve or populate the shared cache when using a user-supplied token
-  const canUseCache = !isUserToken && !options.bypassCache && usernames.length > 0;
+  const canUseCache = !isUserToken && !options.includePrivate && !options.bypassCache;
   const cacheKey = canUseCache
-    ? getCacheKey(usernames, req.year, req.language)
+    ? getCacheKey(usernames, req.year, req.language, expandedBudget)
     : null;
+  const sharedCache = cacheKey && process.env.VERCEL === "1" ? runtimeCache : null;
 
   if (cacheKey) {
-    const cached = readFromCache(cacheKey, nowFn());
+    let cached = readFromCache(cacheKey, nowFn());
+    if (!cached && sharedCache) {
+      try {
+        const shared = await sharedCache.get(cacheKey) as GitHubEvidence | null;
+        if (shared) {
+          writeToCache(cacheKey, shared, nowFn());
+          cached = cloneEvidence(shared);
+        }
+      } catch {
+        // A cache outage must not prevent generation.
+      }
+    }
     if (cached) {
+      orderUserProfiles(cached.users, usernames);
       return cached;
     }
   }
@@ -451,6 +488,7 @@ export async function fetchGitHubEvidence(
   const state: GitHubClientState = {
     rateLimited: false,
     rateLimitRemaining: null,
+    incomplete: false,
   };
 
   // 1. Resolve authenticated user when a user-supplied token is present
@@ -458,7 +496,7 @@ export async function fetchGitHubEvidence(
   if (isUserToken) {
     const meRes = await githubGet<RawGitHubUser>(
       "/user",
-      userToken,
+      authorization,
       fetchImpl,
       state,
     );
@@ -507,7 +545,7 @@ export async function fetchGitHubEvidence(
 
     const res = await githubGet<RawGitHubUser>(
       `/users/${encodeURIComponent(username)}`,
-      effectiveToken,
+      authorization,
       fetchImpl,
       state,
     );
@@ -526,6 +564,10 @@ export async function fetchGitHubEvidence(
         401,
         "UNAUTHORIZED",
       );
+    } else if (res.status === 401) {
+      throw new GitHubApiError("Could not authenticate to GitHub", 502, "UPSTREAM_ERROR");
+    } else if (!res.rateLimited) {
+      state.incomplete = true;
     }
   });
 
@@ -552,17 +594,11 @@ export async function fetchGitHubEvidence(
     );
   }
 
-  // Preserve requested username order
-  const orderMap = new Map(usernames.map((u, idx) => [u.toLowerCase(), idx]));
-  users.sort(
-    (a, b) =>
-      (orderMap.get(a.login.toLowerCase()) ?? Number.MAX_SAFE_INTEGER) -
-      (orderMap.get(b.login.toLowerCase()) ?? Number.MAX_SAFE_INTEGER),
-  );
+  orderUserProfiles(users, usernames);
 
   // 3. Fetch repositories and deduplicate shared repos by full_name (case-insensitive)
   const repoMap = new Map<string, { raw: RawGitHubRepo; isPrivate: boolean }>();
-  const maxRepoPages = hasAuthToken ? 3 : 2;
+  const maxRepoPages = expandedBudget ? 3 : 2;
   let limitedRepoInventory = false;
 
   await runWithConcurrency(users, CONCURRENCY_LIMIT, async (user) => {
@@ -582,12 +618,13 @@ export async function fetchGitHubEvidence(
 
       const res = await githubGet<RawGitHubRepo[]>(
         endpoint,
-        effectiveToken,
+        authorization,
         fetchImpl,
         state,
       );
 
       if (!res.ok || !Array.isArray(res.data)) {
+        if (!res.rateLimited) state.incomplete = true;
         break;
       }
 
@@ -660,8 +697,8 @@ export async function fetchGitHubEvidence(
       return b.stars - a.stars;
     });
 
-  const maxCandidateRepos = hasAuthToken ? 30 : 12;
-  const maxCommitPages = hasAuthToken ? 5 : 2;
+  const maxCandidateRepos = expandedBudget ? 30 : 12;
+  const maxCommitPages = expandedBudget ? 5 : 2;
   const reposToScan = candidateRepos.slice(0, maxCandidateRepos);
   const skippedCandidateRepos = Math.max(
     0,
@@ -704,13 +741,14 @@ export async function fetchGitHubEvidence(
 
       const res = await githubGet<RawGitHubCommit[]>(
         path,
-        effectiveToken,
+        authorization,
         fetchImpl,
         state,
       );
 
       // 409 = empty repository, 404/403 = inaccessible repo
       if (!res.ok || !Array.isArray(res.data)) {
+        if (!res.rateLimited && res.status !== 409) state.incomplete = true;
         break;
       }
 
@@ -802,7 +840,7 @@ export async function fetchGitHubEvidence(
     skippedCandidateRepos,
     truncatedCommitRepos,
     scannedRepoCount: reposToScan.length,
-    rateLimited: state.rateLimited,
+    incomplete: state.incomplete,
   });
 
   const userCoverage = [
@@ -823,8 +861,15 @@ export async function fetchGitHubEvidence(
     ...(userCoverage ? { coverageNote: userCoverage } : {}),
   };
 
-  if (cacheKey && !evidence.rateLimited) {
+  if (cacheKey && !evidence.rateLimited && !evidence.coverageNote && !privateRepoCount) {
     writeToCache(cacheKey, evidence, nowFn());
+    if (sharedCache) {
+      try {
+        await sharedCache.set(cacheKey, evidence, { ttl: RUNTIME_CACHE_TTL_SECONDS });
+      } catch {
+        // The local cache is still available.
+      }
+    }
   }
 
   return evidence;

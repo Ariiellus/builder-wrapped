@@ -11,6 +11,9 @@ import { GET, POST } from "@/app/api/wrapped/route";
 import { POST as connectToken } from "@/app/api/auth/github/token/route";
 import { POST as logout } from "@/app/api/auth/github/logout/route";
 
+const runtimeCache = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
+vi.mock("@vercel/functions", () => ({ getCache: () => runtimeCache }));
+
 function jsonResponse(
   body: unknown,
   status = 200,
@@ -118,10 +121,16 @@ describe("fetchGitHubEvidence", () => {
   beforeEach(() => {
     clearGitHubCache();
     delete process.env.GITHUB_TOKEN;
+    vi.stubEnv("VERCEL", undefined);
+    vi.stubEnv("GITHUB_CLIENT_ID", undefined);
+    vi.stubEnv("GITHUB_CLIENT_SECRET", undefined);
+    runtimeCache.get.mockReset().mockResolvedValue(null);
+    runtimeCache.set.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (originalEnvToken === undefined) {
       delete process.env.GITHUB_TOKEN;
     } else {
@@ -471,6 +480,89 @@ describe("fetchGitHubEvidence", () => {
         { fetchImpl: fetchMock as unknown as typeof fetch },
       ),
     ).rejects.toBeInstanceOf(GitHubApiError);
+  });
+
+  it("uses OAuth app credentials on public endpoints only, preferring user or server tokens", async () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "fixture-app-id");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "fixture-app-secret");
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/user" || pathname === "/users/alice") return jsonResponse(makeUser("alice"));
+      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha")]);
+      return jsonResponse([]);
+    });
+    const request = { usernames: ["alice"], year: 2025, language: "en" } as const;
+    const req = { ...request, usernames: [...request.usernames] };
+    const headers = () => fetchImpl.mock.calls.map(([, init]) => new Headers(init?.headers).get("Authorization"));
+    const appAuthorization = `Basic ${Buffer.from("fixture-app-id:fixture-app-secret").toString("base64")}`;
+
+    await fetchGitHubEvidence(req, { fetchImpl, bypassCache: true });
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/users/alice", "/users/alice/repos", "/repos/alice/alpha/commits",
+    ]);
+    expect(headers()).toEqual(Array(3).fill(appAuthorization));
+
+    fetchImpl.mockClear();
+    process.env.GITHUB_TOKEN = "fixture_server_token";
+    await fetchGitHubEvidence(req, { fetchImpl, bypassCache: true });
+    expect(headers()).toEqual(Array(3).fill("Bearer fixture_server_token"));
+
+    fetchImpl.mockClear();
+    await fetchGitHubEvidence(req, { fetchImpl, token: "fixture_user_token" });
+    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/user", "/user/repos", "/repos/alice/alpha/commits",
+    ]);
+    expect(headers()).toEqual(Array(3).fill("Bearer fixture_user_token"));
+  });
+
+  it("reuses complete public evidence across instances without reading or writing shared cache for private requests", async () => {
+    vi.stubEnv("VERCEL", "1");
+    runtimeCache.set.mockImplementation(async (_key, evidence) => {
+      runtimeCache.get.mockResolvedValue(evidence);
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/user") return jsonResponse(makeUser("alice"));
+      if (pathname === "/user/repos") return jsonResponse([makeRepo("alice", "secret", { private: true })]);
+      if (pathname.endsWith("/repos") || pathname.endsWith("/commits")) return jsonResponse([]);
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!.toLowerCase()));
+    });
+    const req = { usernames: ["alice", "bob"], year: 2025, language: "en" } as const;
+    await fetchGitHubEvidence({ ...req, usernames: [...req.usernames] }, { fetchImpl });
+    expect(runtimeCache.set).toHaveBeenCalledWith(expect.any(String), expect.any(Object), { ttl: 3600 });
+    const key = runtimeCache.set.mock.calls[0][0];
+
+    clearGitHubCache();
+    fetchImpl.mockClear();
+    const cached = await fetchGitHubEvidence({ ...req, usernames: ["BOB", "alice"] }, { fetchImpl });
+    expect(runtimeCache.get).toHaveBeenLastCalledWith(key);
+    expect(cached.users.map(({ login }) => login)).toEqual(["bob", "alice"]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    runtimeCache.get.mockClear();
+    runtimeCache.set.mockClear();
+    const connected = await fetchGitHubEvidence({ ...req, usernames: [...req.usernames] }, { fetchImpl, token: "fixture_user_token" });
+    expect(connected.repos[0]?.isPrivate).toBe(true);
+    await fetchGitHubEvidence({ ...req, usernames: [...req.usernames] }, { fetchImpl, includePrivate: true });
+    expect(runtimeCache.get).not.toHaveBeenCalled();
+    expect(runtimeCache.set).not.toHaveBeenCalled();
+  });
+
+  it("does not cache public evidence when a commit lookup fails", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/users/alice") return jsonResponse(makeUser("alice"));
+      if (pathname.endsWith("/repos")) return jsonResponse([makeRepo("alice", "alpha")]);
+      return jsonResponse({}, 503);
+    });
+    const req = { usernames: ["alice"], year: 2025, language: "en" as const };
+    const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(evidence.coverageNote).toContain("Some GitHub activity could not be scanned");
+    fetchImpl.mockClear();
+    await fetchGitHubEvidence(req, { fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(runtimeCache.set).not.toHaveBeenCalled();
   });
 });
 
