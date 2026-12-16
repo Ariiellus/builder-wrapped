@@ -8,7 +8,6 @@ import {
   FPS,
   renderSceneFrame,
 } from "@/lib/renderer";
-import { decodeShareHash } from "@/lib/export";
 import { assertValidStoryScript } from "@/lib/validate";
 import type { StoryScript, WrappedRequest } from "@/lib/types";
 import { ExportBar } from "./ExportBar";
@@ -18,6 +17,7 @@ export interface StoryPlayerProps {
   script: StoryScript;
   request?: WrappedRequest;
   warnings?: string[];
+  shareError?: string;
   onScriptChange?: (next: StoryScript) => void;
   onBack?: () => void;
 }
@@ -27,7 +27,7 @@ export interface StoryPlayerProps {
  *
  * Owned by: feat/story-player-export
  */
-export function StoryPlayer({ script, request, warnings = [], onScriptChange, onBack }: StoryPlayerProps) {
+export function StoryPlayer({ script, request, warnings = [], shareError, onScriptChange, onBack }: StoryPlayerProps) {
   const [story, setStory] = useState(script);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scenes = useMemo(() => buildRenderScenes(story), [story]);
@@ -45,16 +45,8 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
   useEffect(() => { setStory(script); setChapterIndex(0); position.current = 0.68; setPlaying(false); }, [script]);
   useEffect(() => {
     root.current?.focus({ preventScroll: true });
-    const load = () => {
-      try {
-        const shared = decodeShareHash(window.location.hash);
-        if (shared) { setStory(shared); setChapterIndex(0); position.current = 0.68; setPlaying(false); }
-      } catch { setError("This story link is invalid. / Este enlace no es válido."); }
-    };
-    load();
-    window.addEventListener("hashchange", load);
-    return () => window.removeEventListener("hashchange", load);
   }, []);
+  useEffect(() => { document.documentElement.lang = story.language; }, [story.language]);
 
   const go = useCallback((index: number) => {
     position.current = playing ? 0 : 0.68;
@@ -122,7 +114,7 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
           <p className="text-xs text-white/40">{en ? "Use ← → keys or swipe to explore each chapter." : "Usa las teclas ← → o desliza para explorar."}</p>
           {!!warnings.length && <details className="rounded-xl border border-white/15 p-3 text-xs text-white/60"><summary className="cursor-pointer">{en ? "About these numbers" : "Sobre estas cifras"}</summary><ul className="mt-3 list-disc space-y-2 pl-4">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
           {request && <p className="text-xs text-white/35">{request.usernames.map((name) => `@${name}`).join(" + ")} · {request.year}</p>}
-          {error && <p role="alert" className="rounded-xl border border-red-300/40 bg-red-300/10 p-3 text-sm text-red-200">{error}</p>}
+          {(error || shareError) && <p role="alert" className="rounded-xl border border-red-300/40 bg-red-300/10 p-3 text-sm text-red-200">{error || shareError}</p>}
         </aside>
       </div>
       <ScriptEditorDrawer script={story} open={editorOpen} onClose={() => setEditorOpen(false)} onSave={(next) => { try { assertValidStoryScript(next); setStory(next); setChapterIndex(0); position.current = 0.68; onScriptChange?.(next); } catch (failure) { setError(failure instanceof Error ? failure.message : "Invalid text."); } }}/>

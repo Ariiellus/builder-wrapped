@@ -37,9 +37,13 @@ export function ExportBar({ script, onEdit, onExportingChange }: ExportBarProps)
         const url = createShareUrl(script);
         try {
           if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-          await navigator.clipboard.writeText(url);
+          if (navigator.clipboard.write && typeof ClipboardItem !== "undefined") {
+            await navigator.clipboard.write([new ClipboardItem({ "text/plain": url.then((text) => new Blob([text], { type: "text/plain" })) })]);
+          } else {
+            await navigator.clipboard.writeText(await url);
+          }
         } catch {
-          setShareUrl(url);
+          setShareUrl(await url);
           setMessage(en ? "Copy the link below to share your story." : "Copia el enlace de abajo para compartir tu historia.");
           return;
         }
