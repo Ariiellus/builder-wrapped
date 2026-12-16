@@ -175,7 +175,7 @@ function getCacheKey(
   expandedBudget: boolean,
 ): string {
   const logins = usernames.map((u) => u.toLowerCase()).sort();
-  const version = logins.length > 1 ? "v3" : "v2";
+  const version = logins.length > 1 ? "v4" : "v2";
   return `${version}:${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
 }
 
@@ -273,6 +273,7 @@ interface RequestResult<T> {
 
 interface GitHubPullRequestSearch {
   items: Array<{ repository_url?: string }>;
+  incomplete_results?: boolean;
 }
 
 async function githubGet<T>(
@@ -389,7 +390,11 @@ async function discoverSharedRepos(
       `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=100`,
       authorization, fetchImpl, searchState,
     ).catch(() => null);
-    if (!result?.ok || !Array.isArray(result.data?.items)) return;
+    if (!result?.ok || !Array.isArray(result.data?.items)) {
+      searchState.incomplete = true;
+      return;
+    }
+    if (result.data.incomplete_results) searchState.incomplete = true;
     for (const item of result.data.items) {
       const fullName = item?.repository_url?.match(/^https:\/\/api\.github\.com\/repos\/([\w.-]+\/[\w.-]+)$/)?.[1];
       if (!fullName) continue;
@@ -401,6 +406,7 @@ async function discoverSharedRepos(
       matches.set(key, match);
     }
   });
+  metadataState.incomplete ||= searchState.incomplete || searchState.rateLimited;
 
   const hints = [...matches.values()]
     .filter(({ authors }) => authors.size > 1)
@@ -412,7 +418,11 @@ async function discoverSharedRepos(
     const result = await githubGet<RawGitHubRepo>(`/repos/${path}`, authorization, fetchImpl, metadataState)
       .catch(() => null);
     const raw = result?.data;
-    return result?.ok && raw?.full_name && raw.private === false && (!raw.visibility || raw.visibility === "public")
+    if (!result?.ok || !raw?.full_name) {
+      metadataState.incomplete = true;
+      return null;
+    }
+    return raw.private === false && (!raw.visibility || raw.visibility === "public")
       ? { raw, authors: [...authors].sort() }
       : null;
   }));

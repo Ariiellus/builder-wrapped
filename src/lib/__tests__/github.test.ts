@@ -265,7 +265,7 @@ describe("fetchGitHubEvidence", () => {
   it.each([undefined, "fixture_viewer_token"])("finds shared public repos for other builders (viewer token: %s)", async (token) => {
     vi.stubEnv("VERCEL", "1");
     runtimeCache.get.mockImplementation(async (key) =>
-      key === "v2:2025:en:standard:alice,bob,cara" ? EXAMPLE_EVIDENCE : null,
+      ["v2:2025:en:standard:alice,bob,cara", "v3:2025:en:standard:alice,bob,cara"].includes(key) ? EXAMPLE_EVIDENCE : null,
     );
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = new URL(String(input));
@@ -584,6 +584,7 @@ describe("fetchGitHubEvidence", () => {
       const { pathname } = new URL(String(input));
       if (pathname === "/user") return jsonResponse(makeUser("alice"));
       if (pathname === "/user/repos") return jsonResponse([makeRepo("alice", "secret", { private: true })]);
+      if (pathname === "/search/issues") return jsonResponse({ items: [] });
       if (pathname.endsWith("/repos") || pathname.endsWith("/commits")) return jsonResponse([]);
       return jsonResponse(makeUser(pathname.split("/").at(-1)!.toLowerCase()));
     });
@@ -615,6 +616,7 @@ describe("fetchGitHubEvidence", () => {
     );
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const { pathname } = new URL(String(input));
+      if (pathname === "/search/issues") return jsonResponse({ items: [] });
       if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "shared")]);
       if (pathname === "/users/bob/repos") return jsonResponse([]);
       if (pathname === "/repos/alice/shared/commits") {
@@ -629,6 +631,39 @@ describe("fetchGitHubEvidence", () => {
     expect(evidence.totalCommits).toBe(1);
     expect(evidence.repos[0]?.commitsByContributor).toEqual({ bob: 1 });
     expect(runtimeCache.set).toHaveBeenCalledWith(runtimeCache.get.mock.calls[0][0], evidence, { ttl: 3600 });
+  });
+
+  it.each([429, 503, 200])("does not cache failed or incomplete teammate searches (HTTP %i)", async (status) => {
+    vi.stubEnv("VERCEL", "1");
+    let searchRecovered = false;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname === "/search/issues") {
+        if (!searchRecovered && searchParams.get("q")?.startsWith("author:bob ")) {
+          return jsonResponse({ items: [], incomplete_results: true }, status);
+        }
+        return jsonResponse({ items: [{ repository_url: "https://api.github.com/repos/org/shared" }] });
+      }
+      if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "owned")]);
+      if (pathname === "/users/bob/repos") return jsonResponse([]);
+      if (pathname === "/repos/alice/owned/commits") {
+        return jsonResponse([makeCommit("owned", "2025-02-14T10:00:00Z", "alice")]);
+      }
+      if (pathname === "/repos/org/shared") return jsonResponse(makeRepo("org", "shared"));
+      if (pathname === "/repos/org/shared/commits") return jsonResponse([]);
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!));
+    });
+    const req = { usernames: ["alice", "bob"], year: 2025, language: "en" as const };
+
+    const partial = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(partial).toMatchObject({ totalCommits: 1, upstreamIncomplete: true, rateLimited: false });
+    expect(runtimeCache.set).not.toHaveBeenCalled();
+
+    searchRecovered = true;
+    const complete = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(complete.upstreamIncomplete).toBeUndefined();
+    expect(complete.repos).toContainEqual(expect.objectContaining({ fullName: "org/shared" }));
+    expect(runtimeCache.set).toHaveBeenCalledTimes(1);
   });
 
   it("does not cache public evidence when a commit lookup fails", async () => {
