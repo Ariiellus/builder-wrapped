@@ -43,7 +43,9 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
   const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (en ? "Your year" : "Tu año") : "title" in scene ? scene.title.join(" ") : scene.headline), [scenes, en]);
 
   useEffect(() => { setStory(script); setChapterIndex(0); position.current = 0.68; setPlaying(false); }, [script]);
+  useEffect(() => { document.documentElement.lang = story.language; }, [story.language]);
   useEffect(() => {
+    window.scrollTo(0, 0);
     root.current?.focus({ preventScroll: true });
     const load = () => {
       try {

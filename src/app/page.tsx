@@ -52,6 +52,11 @@ export default function HomePage() {
           warnings={result?.response.warnings ?? localWarning}
           onScriptChange={setScript}
           onBack={() => {
+            const url = new URL(window.location.href);
+            if (new URLSearchParams(url.hash.slice(1)).has("story")) {
+              url.hash = "";
+              window.history.replaceState(window.history.state, "", url);
+            }
             setResult(null);
             setScript(null);
             setLocalWarning([]);
