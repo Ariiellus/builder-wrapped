@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   fetchGitHubEvidence,
   GitHubApiError,
+  isGitHubUsername,
   normalizeUsernames,
 } from "@/lib/github";
 import { authHeaders, getGitHubTokenFromRequest } from "@/lib/github-auth";
@@ -17,27 +18,41 @@ function parseRequest(input: {
   usernames?: unknown;
   year?: unknown;
   language?: unknown;
-}): WrappedRequest {
+}): WrappedRequest | NextResponse {
+  const language: WrappedLanguage = input.language === "en" ? "en" : "es";
   const rawUsers = Array.isArray(input.usernames)
-    ? input.usernames.map((u) => String(u))
+    ? input.usernames
     : typeof input.usernames === "string"
-      ? input.usernames.split(/[\s,]+/)
+      ? input.usernames.split(/[\s,;]+/).filter(Boolean)
       : [];
 
-  const usernames = normalizeUsernames(rawUsers);
+  const validUsers = rawUsers.filter(isGitHubUsername);
+  if (validUsers.length !== rawUsers.length ||
+    (input.usernames !== undefined && !Array.isArray(input.usernames) && typeof input.usernames !== "string")) {
+    return NextResponse.json({
+      error: language === "en"
+        ? "Check each GitHub username and try again. Use letters, numbers, or single hyphens."
+        : "Revisa cada usuario de GitHub y vuelve a intentarlo. Usa letras, números o guiones simples.",
+      code: "INVALID_REQUEST",
+    }, { status: 400, headers: authHeaders });
+  }
 
   const currentYear = new Date().getFullYear();
-  const parsedYear = Number(input.year);
-  const year =
-    Number.isInteger(parsedYear) &&
-    parsedYear >= 2008 &&
-    parsedYear <= currentYear
-      ? parsedYear
-      : currentYear - 1;
+  const year = input.year === undefined
+    ? currentYear - 1
+    : typeof input.year === "number" || (typeof input.year === "string" && /^\d{4}$/.test(input.year.trim()))
+      ? Number(input.year)
+      : NaN;
+  if (!Number.isInteger(year) || year < 2008 || year > currentYear) {
+    return NextResponse.json({
+      error: language === "en"
+        ? `Choose a year between 2008 and ${currentYear}.`
+        : `Elige un año entre 2008 y ${currentYear}.`,
+      code: "INVALID_REQUEST",
+    }, { status: 400, headers: authHeaders });
+  }
 
-  const language: WrappedLanguage = input.language === "en" ? "en" : "es";
-
-  return { usernames, year, language };
+  return { usernames: normalizeUsernames(validUsers), year, language };
 }
 
 function buildWarnings(
@@ -77,13 +92,10 @@ async function handleWrappedRequest(
       includePrivate: options.includePrivate,
     });
 
-    const effectiveReq: WrappedRequest =
-      req.usernames.length > 0
-        ? req
-        : {
-            ...req,
-            usernames: evidence.users.map((u) => u.login),
-          };
+    const effectiveReq: WrappedRequest = {
+      ...req,
+      usernames: evidence.users.map((u) => u.login),
+    };
 
     const script = buildStoryScript(evidence, effectiveReq);
     const validation = validateStoryScript(script);
@@ -141,6 +153,7 @@ export async function POST(request: Request) {
   }
 
   const req = parseRequest(body);
+  if (req instanceof NextResponse) return req;
   const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
   const bodyToken =
     typeof body.githubToken === "string" && body.githubToken.trim().length > 0
@@ -165,6 +178,7 @@ export async function GET(request: Request) {
     year: searchParams.get("year") ?? undefined,
     language: searchParams.get("lang") ?? undefined,
   });
+  if (req instanceof NextResponse) return req;
 
   const authToken = (await getGitHubTokenFromRequest(request)) ?? undefined;
 

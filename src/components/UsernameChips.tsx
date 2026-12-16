@@ -13,6 +13,20 @@ type UsernameChipsProps = {
 export const MAX_USERNAMES = 5;
 const USERNAME = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
 
+export function readUsernameChips(value: string): string[] {
+  const seen = new Set<string>();
+  let validCount = 0;
+  return value.split(/[\s,;]+/).filter(Boolean).map((name) => name.replace(/^@(?=.)/, "")).filter((name) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (!USERNAME.test(name)) return true;
+    if (validCount >= MAX_USERNAMES) return false;
+    validCount += 1;
+    return true;
+  });
+}
+
 export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(function UsernameChips(
   { usernames, onChange, language, disabled, error }, ref,
 ) {
@@ -47,7 +61,7 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
     <div className="min-w-0">
       <label htmlFor={id} className="mb-2.5 flex items-center justify-between text-sm font-bold">
         <span>{es ? "Tu GitHub username" : "Your GitHub username"}</span>
-        <span className="text-xs font-normal text-[#625f6a]">{usernames.length}/{MAX_USERNAMES}</span>
+        <span className="text-xs font-normal text-[#625f6a]">{usernames.filter((name) => USERNAME.test(name)).length}/{MAX_USERNAMES}</span>
       </label>
       <div className={`flex min-h-16 w-full min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>
         {usernames.map((username) => (
