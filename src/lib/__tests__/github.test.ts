@@ -564,6 +564,36 @@ describe("fetchGitHubEvidence", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(runtimeCache.set).not.toHaveBeenCalled();
   });
+
+  it("reuses budget-limited public evidence with its coverage warning", async () => {
+    vi.stubEnv("VERCEL", "1");
+    runtimeCache.set.mockImplementation(async (_key, evidence) => {
+      runtimeCache.get.mockResolvedValue(evidence);
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname === "/users/alice") return jsonResponse(makeUser("alice"));
+      if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "alpha")]);
+      const page = searchParams.get("page");
+      return jsonResponse(Array.from({ length: 100 }, (_, i) =>
+        makeCommit(`${page}-${i}`, "2025-02-14T10:00:00Z", "alice"),
+      ));
+    });
+    const req = { usernames: ["alice"], year: 2025, language: "en" as const };
+    const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+    expect(evidence.rateLimited).toBe(false);
+    expect(evidence.totalCommits).toBe(200);
+    expect(evidence.coverageNote).toContain("Commit pagination capped");
+    expect(runtimeCache.set).toHaveBeenCalledWith(expect.any(String), evidence, { ttl: 3600 });
+
+    fetchImpl.mockClear();
+    expect(await fetchGitHubEvidence(req, { fetchImpl })).toEqual(evidence);
+    expect(runtimeCache.get).toHaveBeenCalledTimes(1);
+    clearGitHubCache();
+    expect(await fetchGitHubEvidence(req, { fetchImpl })).toEqual(evidence);
+    expect(runtimeCache.get).toHaveBeenCalledTimes(2);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
 
 describe("/api/wrapped route", () => {
