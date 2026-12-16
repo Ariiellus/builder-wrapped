@@ -245,6 +245,7 @@ interface RequestResult<T> {
   status: number;
   data: T | null;
   rateLimited: boolean;
+  hasNextPage?: boolean;
 }
 
 async function githubGet<T>(
@@ -290,7 +291,10 @@ async function githubGet<T>(
 
   if (response.ok) {
     const data = (await response.json()) as T;
-    return { ok: true, status: response.status, data, rateLimited: false };
+    return {
+      ok: true, status: response.status, data, rateLimited: false,
+      hasNextPage: /rel="next"/i.test(response.headers.get("link") ?? ""),
+    };
   }
 
   let bodyMessage = "";
@@ -329,6 +333,7 @@ function buildCoverageNote(params: {
   language: WrappedLanguage;
   privateRepoCount: number;
   missingUsers: string[];
+  limitedRepoInventory: boolean;
   skippedCandidateRepos: number;
   truncatedCommitRepos: number;
   scannedRepoCount: number;
@@ -338,6 +343,7 @@ function buildCoverageNote(params: {
     language,
     privateRepoCount,
     missingUsers,
+    limitedRepoInventory,
     skippedCandidateRepos,
     truncatedCommitRepos,
     scannedRepoCount,
@@ -361,13 +367,22 @@ function buildCoverageNote(params: {
     );
   }
 
+  if (limitedRepoInventory) {
+    parts.push(
+      language === "en"
+        ? "Repository totals are partial: the inventory was limited to recently updated repositories."
+        : "Los totales de repositorios son parciales: el listado se limitó a los repositorios actualizados más recientemente.",
+    );
+  }
+
   if (skippedCandidateRepos > 0) {
     parts.push(
       language === "en"
         ? `Commit history scanned for the top ${scannedRepoCount} active repositories (${skippedCandidateRepos} more skipped to stay within API limits).`
         : `Historial de commits escaneado en los ${scannedRepoCount} repositorios más activos (${skippedCandidateRepos} omitidos para respetar los límites de la API).`,
     );
-  } else if (truncatedCommitRepos > 0) {
+  }
+  if (truncatedCommitRepos > 0) {
     parts.push(
       language === "en"
         ? `Commit pagination capped on ${truncatedCommitRepos} high-volume ${truncatedCommitRepos === 1 ? "repository" : "repositories"}.`
@@ -528,6 +543,7 @@ export async function fetchGitHubEvidence(
   // 3. Fetch repositories and deduplicate shared repos by full_name (case-insensitive)
   const repoMap = new Map<string, { raw: RawGitHubRepo; isPrivate: boolean }>();
   const maxRepoPages = hasAuthToken ? 3 : 2;
+  let limitedRepoInventory = false;
 
   await runWithConcurrency(users, CONCURRENCY_LIMIT, async (user) => {
     if (state.rateLimited) return;
@@ -573,7 +589,9 @@ export async function fetchGitHubEvidence(
       const lastPushedYear = parseYearFromIso(
         res.data[res.data.length - 1]?.pushed_at,
       );
-      if (lastPushedYear !== null && lastPushedYear < req.year - 1) {
+      const stopForYear = lastPushedYear !== null && lastPushedYear < req.year - 1;
+      if (stopForYear || page === maxRepoPages) {
+        limitedRepoInventory ||= Boolean(res.hasNextPage || (!isViewer && user.publicRepos > page * 100));
         break;
       }
     }
@@ -760,6 +778,7 @@ export async function fetchGitHubEvidence(
     language: req.language,
     privateRepoCount,
     missingUsers,
+    limitedRepoInventory,
     skippedCandidateRepos,
     truncatedCommitRepos,
     scannedRepoCount: reposToScan.length,
