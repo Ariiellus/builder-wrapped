@@ -38,11 +38,18 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
   const [seekVersion, setSeekVersion] = useState(0);
   const root = useRef<HTMLElement>(null);
   const position = useRef(0.68);
+  const savedScript = useRef<StoryScript | null>(null);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const en = story.language === "en";
   const titles = useMemo(() => scenes.map((scene) => scene.kind === "intro" ? (en ? "Your year" : "Tu año") : "title" in scene ? scene.title.join(" ") : scene.headline), [scenes, en]);
 
-  useEffect(() => { setStory(script); setChapterIndex(0); position.current = 0.68; setPlaying(false); }, [script]);
+  useEffect(() => {
+    if (script === savedScript.current) return;
+    setStory(script);
+    setChapterIndex(0);
+    position.current = 0.68;
+    setPlaying(false);
+  }, [script]);
   useEffect(() => { document.documentElement.lang = story.language; }, [story.language]);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -68,6 +75,19 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
     if (!playing && chapterIndex === scenes.length - 1 && position.current >= 1) { position.current = 0; setChapterIndex(0); }
     else if (!playing && position.current === 0.68) position.current = 0;
     setPlaying(!playing);
+  };
+
+  const saveEdits = (next: StoryScript) => {
+    try {
+      assertValidStoryScript(next);
+      savedScript.current = next;
+      position.current = 0.68;
+      setStory(next);
+      setSeekVersion((version) => version + 1);
+      onScriptChange?.(next);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Invalid text.");
+    }
   };
 
   useEffect(() => {
@@ -127,7 +147,7 @@ export function StoryPlayer({ script, request, warnings = [], onScriptChange, on
           {error && <p role="alert" className="rounded-xl border border-red-300/40 bg-red-300/10 p-3 text-sm text-red-200">{error}</p>}
         </aside>
       </div>
-      <ScriptEditorDrawer script={story} open={editorOpen} onClose={() => setEditorOpen(false)} onSave={(next) => { try { assertValidStoryScript(next); setStory(next); setChapterIndex(0); position.current = 0.68; onScriptChange?.(next); } catch (failure) { setError(failure instanceof Error ? failure.message : "Invalid text."); } }}/>
+      <ScriptEditorDrawer script={story} open={editorOpen} onClose={() => setEditorOpen(false)} onSave={saveEdits}/>
     </section>
   );
 }
