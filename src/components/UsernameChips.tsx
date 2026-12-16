@@ -44,15 +44,15 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
 
   const message = validation || error;
   return (
-    <div>
+    <div className="min-w-0">
       <label htmlFor={id} className="mb-2.5 flex items-center justify-between text-sm font-bold">
         <span>{es ? "Tu GitHub username" : "Your GitHub username"}</span>
         <span className="text-xs font-normal text-[#625f6a]">{usernames.length}/{MAX_USERNAMES}</span>
       </label>
-      <div className={`flex min-h-16 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>
+      <div className={`flex min-h-16 w-full min-w-0 flex-wrap items-center gap-2 rounded-xl border bg-white p-2.5 transition focus-within:ring-4 focus-within:ring-[#cabaff]/50 ${message ? "border-[#b72b45]" : "border-[#d6d4d9] focus-within:border-[#5a2bde]"}`}>
         {usernames.map((username) => (
-          <span key={username.toLowerCase()} className="inline-flex max-w-full items-center gap-1 rounded-lg bg-[#eee8ff] py-1.5 pl-2.5 pr-1 text-sm font-semibold text-[#4820b0]">
-            <span className="truncate">@{username}</span>
+          <span key={username.toLowerCase()} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-[#eee8ff] py-1.5 pl-2.5 pr-1 text-sm font-semibold text-[#4820b0]">
+            <span className="min-w-0 truncate" title={`@${username}`}>@{username}</span>
             <button type="button" disabled={disabled} onClick={() => { onChange(usernames.filter((name) => name !== username)); setValidation(""); }} aria-label={`${es ? "Quitar" : "Remove"} ${username}`} className="flex size-7 shrink-0 items-center justify-center rounded-md text-lg leading-none hover:bg-[#cabaff] focus-visible:outline-2 focus-visible:outline-[#5a2bde] disabled:opacity-40">×</button>
           </span>
         ))}
@@ -65,7 +65,16 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
           className="min-w-24 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-[#95919e] disabled:opacity-50"
           onChange={(event) => { setDraft(event.target.value); setValidation(""); }}
           onBlur={() => add(draft)}
-          onPaste={(event) => { const value = event.clipboardData.getData("text"); if (/[\s,;]/.test(value)) { event.preventDefault(); add(value); } }}
+          onPaste={(event) => {
+            const value = event.clipboardData.getData("text");
+            if (/[\s,;]/.test(value)) {
+              event.preventDefault();
+              const input = event.currentTarget;
+              const candidate = draft.slice(0, input.selectionStart ?? draft.length) + value + draft.slice(input.selectionEnd ?? draft.length);
+              setDraft(candidate);
+              add(candidate);
+            }
+          }}
           onKeyDown={(event) => {
             if (["Enter", ",", ";", " "].includes(event.key) && draft.trim()) { event.preventDefault(); add(draft); }
             if (event.key === "Backspace" && !draft && usernames.length) { onChange(usernames.slice(0, -1)); setValidation(""); }
@@ -73,7 +82,7 @@ export const UsernameChips = forwardRef<HTMLInputElement, UsernameChipsProps>(fu
         />
       </div>
       <p id={`${id}-hint`} className="mt-2.5 text-xs leading-relaxed text-[#716c7b]">{es ? "Enter o coma para añadir. Hasta 5 personas, una historia." : "Enter or comma to add. Up to 5 people, one story."}</p>
-      {message && <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-[#a71f39]">{message}</p>}
+      {message && <p id={`${id}-error`} role="alert" className="mt-2 break-words text-sm text-[#a71f39] [overflow-wrap:anywhere]">{message}</p>}
     </div>
   );
 });
