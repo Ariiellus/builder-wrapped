@@ -135,6 +135,10 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       const body = await response.json().catch(() => null);
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        if (response.status === 422 && body?.code === "ORGANIZATION" && typeof body.error === "string") {
+          setFailure({ kind: "error", message: body.error });
+          return;
+        }
         if (response.status === 429) {
           const retry = response.headers.get("Retry-After");
           const seconds = retry ? Number(retry) : NaN;

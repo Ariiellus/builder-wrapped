@@ -33,6 +33,7 @@ export type GitHubErrorCode =
   | "INVALID_REQUEST"
   | "UNAUTHORIZED"
   | "NOT_FOUND"
+  | "ORGANIZATION"
   | "RATE_LIMITED"
   | "UPSTREAM_ERROR";
 
@@ -70,6 +71,7 @@ interface CacheEntry {
 
 interface RawGitHubUser {
   login: string;
+  type?: string;
   name?: string | null;
   avatar_url?: string;
   bio?: string | null;
@@ -397,6 +399,12 @@ function buildCoverageNote(params: {
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
+function organizationNotice(login: string, language: WrappedLanguage): string {
+  return language === "en"
+    ? `${login} is an organization; Builder Wrapped works for personal accounts.`
+    : `${login} es una organización; Builder Wrapped funciona con cuentas personales.`;
+}
+
 /**
  * Fetches GitHub profiles, repositories, and yearly/monthly commit activity
  * for 1–10 usernames. Supports optional user-supplied GitHub tokens to include
@@ -487,6 +495,7 @@ export async function fetchGitHubEvidence(
   // 2. Fetch user profiles
   const users: GitHubUserProfile[] = [];
   const missingUsers: string[] = [];
+  const organizationUsers: string[] = [];
   const authLoginLower = authUser?.login.toLowerCase();
 
   await runWithConcurrency(usernames, CONCURRENCY_LIMIT, async (username) => {
@@ -504,7 +513,11 @@ export async function fetchGitHubEvidence(
     );
 
     if (res.ok && res.data?.login) {
-      users.push(mapUserProfile(res.data));
+      if (res.data.type === "Organization") {
+        organizationUsers.push(res.data.login);
+      } else {
+        users.push(mapUserProfile(res.data));
+      }
     } else if (res.status === 404) {
       missingUsers.push(username);
     } else if (res.status === 401 && isUserToken) {
@@ -523,6 +536,13 @@ export async function fetchGitHubEvidence(
         429,
         "RATE_LIMITED",
         state.retryAfter,
+      );
+    }
+    if (organizationUsers.length > 0) {
+      throw new GitHubApiError(
+        organizationUsers.map((login) => organizationNotice(login, req.language)).join(" "),
+        422,
+        "ORGANIZATION",
       );
     }
     throw new GitHubApiError(
@@ -785,6 +805,11 @@ export async function fetchGitHubEvidence(
     rateLimited: state.rateLimited,
   });
 
+  const userCoverage = [
+    ...organizationUsers.map((login) => organizationNotice(login, req.language)),
+    coverageNote,
+  ].filter(Boolean).join(" ");
+
   const evidence: GitHubEvidence = {
     year: req.year,
     users,
@@ -795,7 +820,7 @@ export async function fetchGitHubEvidence(
     activeDaysEstimate: activeDays.size,
     rateLimited: state.rateLimited,
     ...(authUser && privateRepoCount > 0 ? { privateActivityLogin: authUser.login } : {}),
-    ...(coverageNote ? { coverageNote } : {}),
+    ...(userCoverage ? { coverageNote: userCoverage } : {}),
   };
 
   if (cacheKey && !evidence.rateLimited) {

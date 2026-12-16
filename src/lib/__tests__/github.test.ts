@@ -693,4 +693,33 @@ describe("/api/wrapped route", () => {
     expect(decodeShareHash(publicUrl.hash)).toEqual(publicResult.script);
     expect(JSON.stringify(publicResult)).not.toMatch(/unreleased|internal-roadmap/);
   });
+
+  it("explains that organization-only requests need a personal account", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(makeUser("vercel", { type: "Organization" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await GET(new Request("http://localhost/api/wrapped?users=vercel&year=2025&lang=en"));
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      code: "ORGANIZATION",
+      error: "vercel is an organization; Builder Wrapped works for personal accounts.",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits organizations from a mixed story and includes a warning", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/users/vercel")) return jsonResponse(makeUser("vercel", { type: "Organization" }));
+      if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice", { type: "User" }));
+      if (url.includes("/users/alice/repos")) return jsonResponse([]);
+      throw new Error(`Unexpected GitHub URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await GET(new Request("http://localhost/api/wrapped?users=vercel,alice&year=2025&lang=en"));
+    expect(res.status).toBe(200);
+    const { script, evidence, warnings } = await res.json();
+    expect(evidence.users.map((user: { login: string }) => user.login)).toEqual(["alice"]);
+    expect(script.creator).toBe("alice Builder");
+    expect(script.scenes).not.toContainEqual(expect.objectContaining({ kind: "balance" }));
+    expect(warnings).toContain("vercel is an organization; Builder Wrapped works for personal accounts.");
+  });
 });
