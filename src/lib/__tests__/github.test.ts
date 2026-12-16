@@ -6,6 +6,7 @@ import {
   normalizeUsernames,
 } from "../github";
 import { validateStoryScript } from "../validate";
+import { EXAMPLE_EVIDENCE } from "../example-script";
 import { createShareUrl, decodeShareHash } from "../export";
 import { GET, POST } from "@/app/api/wrapped/route";
 import { POST as connectToken } from "@/app/api/auth/github/token/route";
@@ -553,6 +554,29 @@ describe("fetchGitHubEvidence", () => {
     await fetchGitHubEvidence({ ...req, usernames: [...req.usernames] }, { fetchImpl, includePrivate: true });
     expect(runtimeCache.get).not.toHaveBeenCalled();
     expect(runtimeCache.set).not.toHaveBeenCalled();
+  });
+
+  it("refreshes public evidence cached before per-author counts were recorded", async () => {
+    vi.stubEnv("VERCEL", "1");
+    runtimeCache.get.mockImplementation(async (key) =>
+      key === "2025:en:standard:alice,bob" ? EXAMPLE_EVIDENCE : null,
+    );
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "shared")]);
+      if (pathname === "/users/bob/repos") return jsonResponse([]);
+      if (pathname === "/repos/alice/shared/commits") {
+        return jsonResponse([makeCommit("bob-commit", "2025-02-14T10:00:00Z", "bob")]);
+      }
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!));
+    });
+    const req = { usernames: ["alice", "bob"], year: 2025, language: "en" as const };
+
+    const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+
+    expect(evidence.totalCommits).toBe(1);
+    expect(evidence.repos[0]?.commitsByContributor).toEqual({ bob: 1 });
+    expect(runtimeCache.set).toHaveBeenCalledWith(runtimeCache.get.mock.calls[0][0], evidence, { ttl: 3600 });
   });
 
   it("does not cache public evidence when a commit lookup fails", async () => {

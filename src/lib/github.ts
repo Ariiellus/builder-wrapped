@@ -175,7 +175,7 @@ function getCacheKey(
   expandedBudget: boolean,
 ): string {
   const logins = usernames.map((u) => u.toLowerCase()).sort();
-  return `${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
+  return `v2:${year}:${language}:${expandedBudget ? "expanded" : "standard"}:${logins.join(",")}`;
 }
 
 function orderUserProfiles(users: GitHubUserProfile[], usernames: readonly string[]): void {
