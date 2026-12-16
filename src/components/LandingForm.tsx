@@ -25,7 +25,7 @@ function Arrow({ className = "size-5" }: { className?: string }) {
   return <svg aria-hidden="true" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 12h15M13 5l7 7-7 7" /></svg>;
 }
 
-function PreviewCard({ es, year }: { es: boolean; year: number }) {
+function PreviewCard({ es, year = CURRENT_YEAR }: { es: boolean; year?: number }) {
   return (
     <div aria-hidden="true" className="relative mx-auto w-full max-w-[440px] px-7 pb-10 pt-6 sm:px-8 lg:py-12">
       <div className="absolute right-2 top-1 size-24 rounded-full border border-[#15151a]/20 lg:right-0 lg:top-3" />
@@ -52,7 +52,7 @@ function Detail({ number, title, children }: { number: string; title: string; ch
 
 export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingFormProps) {
   const [usernames, setUsernames] = useState<string[]>([]);
-  const [year, setYear] = useState(CURRENT_YEAR);
+  const [year, setYear] = useState<number | undefined>(CURRENT_YEAR);
   const [language, setLanguage] = useState<Language>("es");
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
@@ -61,18 +61,25 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
   const [remaining, setRemaining] = useState(0);
   const [importError, setImportError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const yearRef = useRef<HTMLSelectElement>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const es = language === "es";
+  const yearError = es ? `Elige un año entre 2008 y ${CURRENT_YEAR}.` : `Choose a year between 2008 and ${CURRENT_YEAR}.`;
 
   useEffect(() => {
     function readQuery() {
       const query = new URLSearchParams(window.location.search);
-      const names = (query.get("users") || "").split(/[\s,;]+/).map((name) => name.replace(/^@/, "")).filter((name) => VALID_USERNAME.test(name));
+      const names = (query.get("users") || "").split(/[\s,;]+/).filter(Boolean).map((name) => name.replace(/^@(?=.)/, ""));
+      const selectedLanguage = query.get("lang") === "en" ? "en" : "es";
       setUsernames(names.filter((name, index) => names.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index).slice(0, MAX_USERNAMES));
-      const selectedYear = Number(query.get("year"));
-      setYear(Number.isInteger(selectedYear) && selectedYear >= 2008 && selectedYear <= CURRENT_YEAR ? selectedYear : CURRENT_YEAR);
-      setLanguage(query.get("lang") === "en" ? "en" : "es");
+      const selectedYear = query.get("year")?.trim();
+      const parsedYear = selectedYear === undefined ? CURRENT_YEAR : /^\d{4}$/.test(selectedYear) ? Number(selectedYear) : NaN;
+      setInputError(names.some((name) => !VALID_USERNAME.test(name))
+        ? (selectedLanguage === "es" ? "Revisa cada usuario de GitHub antes de continuar." : "Check each GitHub username before continuing.")
+        : "");
+      setYear(parsedYear >= 2008 && parsedYear <= CURRENT_YEAR ? parsedYear : undefined);
+      setLanguage(selectedLanguage);
       setReady(true);
     }
     readQuery();
@@ -86,7 +93,7 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
     const url = new URL(window.location.href);
     if (usernames.length) url.searchParams.set("users", usernames.join(","));
     else url.searchParams.delete("users");
-    url.searchParams.set("year", String(year));
+    if (year !== undefined) url.searchParams.set("year", String(year));
     url.searchParams.set("lang", language);
     window.history.replaceState(window.history.state, "", url);
   }, [usernames, year, language, ready]);
@@ -112,6 +119,8 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       if (!names.some((name) => name.toLowerCase() === token.toLowerCase())) names.push(token);
     }
     if (!names.length || names.length > MAX_USERNAMES) { setInputError(es ? "Añade entre 1 y 5 usernames de GitHub." : "Add between 1 and 5 GitHub usernames."); inputRef.current?.focus(); return; }
+    if (names.some((name) => !VALID_USERNAME.test(name))) { setInputError(es ? "Quita los usuarios no válidos y vuelve a intentarlo." : "Remove invalid usernames and try again."); inputRef.current?.focus(); return; }
+    if (year === undefined) { yearRef.current?.focus(); return; }
     setUsernames(names);
     setInputError("");
     setFailure(null);
@@ -191,7 +200,7 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
                   <div className="mt-4"><label htmlFor="wrapped-import" className="sr-only">{es ? "Archivo guion.json" : "guion.json file"}</label><p className="mb-3 text-xs leading-relaxed text-[#716c7b]">{es ? "Abre la historia creada en Claude Code o Codex. El archivo se procesa en este navegador, sin subirlo." : "Open the story you made in Claude Code or Codex. The file stays in this browser and isn’t uploaded."}</p><input id="wrapped-import" type="file" accept=".json,application/json" onChange={(event) => { void importScript(event.target.files?.[0]); event.target.value = ""; }} className="block w-full min-w-0 text-xs text-[#716c7b] file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-[#eee8ff] file:px-3 file:py-2.5 file:text-xs file:font-bold file:text-[#4820b0] focus-visible:outline-2 focus-visible:outline-[#5a2bde]" />{importError && <p role="alert" className="mt-2 text-xs text-[#a71f39]">{importError}</p>}</div>
                 </details>}
                 <div className="mt-5 flex flex-wrap items-end gap-4">
-                  <label className="flex-1 text-xs font-bold" htmlFor="wrapped-year">{es ? "El año" : "The year"}<select id="wrapped-year" value={year} onChange={(event) => setYear(Number(event.target.value))} className="mt-2 block h-11 w-full min-w-28 rounded-lg border border-[#d6d4d9] bg-transparent px-3 text-sm font-medium outline-none focus:border-[#5a2bde] focus:ring-4 focus:ring-[#cabaff]/50">{Array.from({ length: CURRENT_YEAR - 2007 }, (_, index) => CURRENT_YEAR - index).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+                  <div className="flex-1"><label className="block text-xs font-bold" htmlFor="wrapped-year">{es ? "El año" : "The year"}</label><select ref={yearRef} id="wrapped-year" value={year ?? ""} aria-invalid={year === undefined} aria-describedby={year === undefined ? "wrapped-year-error" : undefined} onChange={(event) => setYear(Number(event.target.value))} className="mt-2 block h-11 w-full min-w-28 rounded-lg border border-[#d6d4d9] bg-transparent px-3 text-sm font-medium outline-none focus:border-[#5a2bde] focus:ring-4 focus:ring-[#cabaff]/50">{year === undefined && <option value="" disabled>{es ? "Elige un año" : "Choose a year"}</option>}{Array.from({ length: CURRENT_YEAR - 2007 }, (_, index) => CURRENT_YEAR - index).map((value) => <option key={value} value={value}>{value}</option>)}</select>{year === undefined && <p id="wrapped-year-error" role="alert" className="mt-2 text-xs text-[#a71f39]">{yearError}</p>}</div>
                   <fieldset className="flex-1"><legend className="mb-2 text-xs font-bold">{es ? "Tu historia en" : "Your story in"}</legend><div className="flex h-11 rounded-lg border border-[#d6d4d9] p-1">{(["es", "en"] as const).map((value) => <button key={value} type="button" onClick={() => { setLanguage(value); setInputError(""); }} aria-pressed={language === value} className={`flex-1 rounded-md px-4 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-[#5a2bde] ${language === value ? "bg-[#15151a] text-[#f6f5ef]" : "text-[#716c7b] hover:bg-[#e9e5f0]"}`}>{value.toUpperCase()}</button>)}</div></fieldset>
                 </div>
                 {failure && <div ref={errorRef} tabIndex={-1} role="alert" className={`mt-5 rounded-xl border p-4 outline-none focus-visible:ring-2 focus-visible:ring-[#5a2bde] ${failure.kind === "rate-limit" ? "border-[#d5c78c] bg-[#faf1cd]" : "border-[#e6b9c1] bg-[#fbebee]"}`}><h2 className="text-sm font-bold">{failure.kind === "rate-limit" ? (es ? "Una pequeña pausa" : "A short pause") : (es ? "Algo no salió como esperábamos" : "That didn’t go as planned")}</h2><p className="mt-1.5 text-xs leading-relaxed">{failure.message}</p>{failure.kind === "rate-limit" && <p className="mt-2 text-xs font-semibold" role="status">{remaining > 0 ? (es ? `Puedes reintentar en ${remaining} s.` : `You can retry in ${remaining}s.`) : (es ? "Ya puedes volver a intentarlo." : "You can try again now.")}</p>}</div>}
