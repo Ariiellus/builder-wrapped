@@ -641,7 +641,7 @@ function buildRenderer(d: StoryScript, scenes: RenderScene[]) {
     badge(s.headline, 417, 700, 650, 130, (t - 0.2) / 0.47, lime, -0.07);
     rise(s.caption, 868, 64, 0.43);
     const compact = s.rows.length > 2;
-    const step = compact ? Math.floor(550 / s.rows.length) : 234;
+    const step = compact ? Math.floor(500 / s.rows.length) : 234;
     s.rows.forEach(([label, value], i) => {
       const y = 950 + i * step,
         progress = ease((t - 0.58 - i * 0.35) / 0.69);
