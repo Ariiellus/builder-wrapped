@@ -130,6 +130,25 @@ describe("buildStoryScript", () => {
     });
   });
 
+  it.each([
+    ["en", "Partial GitHub data", "No repository data"],
+    ["es", "Datos parciales de GitHub", "Sin datos de repositorios"],
+  ] as const)("labels rate-limited data in the %s story, including in shared stories and cards", (language, label, empty) => {
+    const script = buildStoryScript({
+      ...evidence,
+      repos: [],
+      totalCommits: 0,
+      monthlyCommits: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      activeDaysEstimate: 0,
+      rateLimited: true,
+    }, { ...request, language });
+
+    expect(validateStoryScript(script)).toEqual({ ok: true });
+    expect(script.intro2).toBe(label);
+    expect(script.groups[0].projects).toEqual([[empty, label]]);
+    expect(script.scenes.at(-1)).toMatchObject({ kind: "summary", note: label });
+  });
+
   it("validates with sparse activity and zero-commit repositories", () => {
     const script = buildStoryScript({
       ...evidence,
