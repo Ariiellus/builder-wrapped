@@ -665,6 +665,30 @@ describe("fetchGitHubEvidence", () => {
     expect(runtimeCache.set).toHaveBeenCalledWith(runtimeCache.get.mock.calls[0][0], evidence, { ttl: 3600 });
   });
 
+  it.each([
+    { teammates: 2, searches: 2, cacheable: true },
+    { teammates: 7, searches: 6, cacheable: false },
+  ])("caches quota-exhausted searches only when no teammate was skipped ($teammates teammates)", async ({
+    teammates, searches, cacheable,
+  }) => {
+    vi.stubEnv("VERCEL", "1");
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname, searchParams } = new URL(String(input));
+      if (pathname === "/search/issues") {
+        const lastAllowed = searchParams.get("q")?.startsWith(`author:builder${searches} `);
+        return jsonResponse({ items: [] }, 200, { "x-ratelimit-remaining": lastAllowed ? "0" : "1" });
+      }
+      if (pathname.endsWith("/repos")) return jsonResponse([]);
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!));
+    });
+    const usernames = Array.from({ length: teammates }, (_, i) => `builder${i + 1}`);
+    const evidence = await fetchGitHubEvidence({ usernames, year: 2025, language: "en" }, { fetchImpl });
+
+    expect(fetchImpl.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/search/issues")).toHaveLength(searches);
+    expect(evidence.upstreamIncomplete).toBe(cacheable ? undefined : true);
+    expect(runtimeCache.set).toHaveBeenCalledTimes(cacheable ? 1 : 0);
+  });
+
   it.each([429, 503, 200])("does not cache failed or incomplete teammate searches (HTTP %i)", async (status) => {
     vi.stubEnv("VERCEL", "1");
     let searchRecovered = false;

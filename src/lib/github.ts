@@ -384,7 +384,10 @@ async function discoverSharedRepos(
   const searchState: GitHubClientState = { rateLimited: false, rateLimitRemaining: null, incomplete: false, now: metadataState.now };
 
   await runWithConcurrency(users, CONCURRENCY_LIMIT, async ({ login }) => {
-    if (searchState.rateLimited) return;
+    if (searchState.rateLimited) {
+      searchState.incomplete = true;
+      return;
+    }
     const query = `author:${login} is:pr is:merged merged:${year}-01-01..${year}-12-31 is:public`;
     const result = await githubGet<GitHubPullRequestSearch>(
       `/search/issues?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=100`,
@@ -406,7 +409,7 @@ async function discoverSharedRepos(
       matches.set(key, match);
     }
   });
-  metadataState.incomplete ||= searchState.incomplete || searchState.rateLimited;
+  metadataState.incomplete ||= searchState.incomplete;
 
   const hints = [...matches.values()]
     .filter(({ authors }) => authors.size > 1)
