@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { StoryScript } from "@/lib/types";
+import { validateStoryScript } from "@/lib/validate";
 
 export interface ScriptEditorDrawerProps {
   script: StoryScript;
@@ -54,11 +55,13 @@ function replaceText(value: unknown, path: Path, text: string): unknown {
 export default function ScriptEditorDrawer({ script, open, onClose, onSave }: ScriptEditorDrawerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(script);
+  const [error, setError] = useState("");
   const en = script.language === "en";
 
   useEffect(() => {
     if (open) {
       setDraft(script);
+      setError("");
       if (!dialog.current?.open) dialog.current?.showModal();
     } else {
       dialog.current?.close();
@@ -73,7 +76,15 @@ export default function ScriptEditorDrawer({ script, open, onClose, onSave }: Sc
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
       className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-lg border-0 bg-[#f6f5ef] p-0 text-[#1b182c] shadow-2xl backdrop:bg-black/60"
     >
-      <form className="flex h-full flex-col" onSubmit={(event) => { event.preventDefault(); onSave(draft); onClose(); }}>
+      <form className="flex h-full flex-col" onSubmit={(event) => {
+        event.preventDefault();
+        if (!validateStoryScript(draft).ok) {
+          setError(en ? "Every field needs text. Your changes are still here; correct the empty text and save again." : "Todos los campos necesitan texto. Tus cambios siguen aquí; corrige el texto vacío y vuelve a guardar.");
+          return;
+        }
+        onSave(draft);
+        onClose();
+      }}>
         <header className="flex items-start justify-between gap-4 border-b border-black/15 p-6">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#5a2bde]">Make it yours</p>
@@ -91,12 +102,13 @@ export default function ScriptEditorDrawer({ script, open, onClose, onSave }: Sc
                 maxLength={160}
                 rows={2}
                 value={value}
-                onChange={(event) => setDraft((current) => replaceText(current, path, event.target.value) as StoryScript)}
+                onChange={(event) => { setError(""); setDraft((current) => replaceText(current, path, event.target.value) as StoryScript); }}
                 className="mt-2 block w-full resize-y rounded-xl border border-black/20 bg-white p-3 text-base font-normal normal-case tracking-normal outline-offset-4 focus:outline-[#5a2bde]"
               />
             </label>
           ))}
         </div>
+        {error && <p role="alert" className="px-6 pb-4 text-sm font-semibold text-red-700">{error}</p>}
         <footer className="flex gap-3 border-t border-black/15 p-6">
           <button type="button" onClick={onClose} className="rounded-full border border-black/25 px-5 py-3 font-semibold">{en ? "Cancel" : "Cancelar"}</button>
           <button type="submit" className="flex-1 rounded-full bg-[#5a2bde] px-5 py-3 font-semibold text-white">{en ? "Save changes" : "Guardar cambios"}</button>
