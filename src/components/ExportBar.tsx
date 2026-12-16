@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { StoryScript } from "@/lib/types";
-import { createShareUrl, downloadBlob, exportCard, exportStoryHtml, exportVideo, videoExportSupported } from "@/lib/export";
+import { createShareUrl, downloadBlob, exportCard, exportFilename, exportStoryHtml, exportVideo, videoExportSupported } from "@/lib/export";
 
 export interface ExportBarProps {
   script: StoryScript;
@@ -27,8 +27,8 @@ export function ExportBar({ script, onEdit, onExportingChange }: ExportBarProps)
     setBusy(kind); setMessage(""); setShareUrl(""); setProgress(0);
     if (kind === "video") onExportingChange?.(true);
     try {
-      if (kind === "card") downloadBlob(await exportCard(script), "card.png");
-      if (kind === "html") downloadBlob(await exportStoryHtml(script), "story.html");
+      if (kind === "card") downloadBlob(await exportCard(script), exportFilename(script, "card"));
+      if (kind === "html") downloadBlob(await exportStoryHtml(script), exportFilename(script, "story"));
       if (kind === "video") {
         abort.current = new AbortController();
         const result = await exportVideo(script, { signal: abort.current.signal, onProgress: setProgress });

@@ -57,6 +57,26 @@ export function decodeShareHash(hash: string): StoryScript | null {
   return script;
 }
 
+export function exportFilename(script: StoryScript, kind: "card" | "story" | "mp4" | "webm"): string {
+  const encoder = new TextEncoder();
+  const slug = (value: string, limit: number) => {
+    const normalized = value.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1").toLowerCase().normalize("NFC")
+      .replace(/\p{Variation_Selector}/gu, "").replace(/[^\p{L}\p{N}\p{M}]+/gu, "-").replace(/^-+/, "");
+    let result = "";
+    let size = 0;
+    for (const character of normalized) {
+      size += encoder.encode(character).length;
+      if (size > limit) break;
+      result += character;
+    }
+    return /[\p{L}\p{N}]/u.test(result) ? result.replace(/-+$/, "") : "";
+  };
+  const creator = slug(script.creator, 64);
+  const year = slug(script.year, 16);
+  const suffix = { card: "card.png", story: "story.html", mp4: "video.mp4", webm: "video.webm" }[kind];
+  return ["builder-wrapped", creator, year, suffix].filter(Boolean).join("-");
+}
+
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -177,7 +197,7 @@ export async function exportVideo(script: StoryScript, { signal, onProgress }: V
       activeRecorder.start(1000);
       animation = requestAnimationFrame(tick);
     });
-    return { blob, filename: mimeType.startsWith("video/mp4") ? "wrapped.mp4" : "wrapped.webm" };
+    return { blob, filename: exportFilename(script, mimeType.startsWith("video/mp4") ? "mp4" : "webm") };
   } finally {
     cancelAnimationFrame(animation);
     if (abort) signal?.removeEventListener("abort", abort);
