@@ -1,5 +1,5 @@
 import type { StoryScript } from "@/lib/types";
-import { buildRenderScenes, CANVAS_HEIGHT as HEIGHT, CANVAS_WIDTH as WIDTH, FPS, renderSceneFrame } from "@/lib/renderer";
+import { buildRenderScenes, CANVAS_HEIGHT as HEIGHT, CANVAS_WIDTH as WIDTH, FPS, getTotalFrames, renderSceneFrame } from "@/lib/renderer";
 import { assertValidStoryScript as validateScript } from "@/lib/validate";
 
 function createRenderer(script: StoryScript) {
@@ -142,6 +142,11 @@ export async function exportStoryHtml(script: StoryScript): Promise<Blob> {
 
 export function videoExportSupported(): boolean {
   return typeof MediaRecorder !== "undefined" && typeof HTMLCanvasElement !== "undefined" && typeof HTMLCanvasElement.prototype.captureStream === "function";
+}
+
+export function videoDurationLabel(script: StoryScript): string {
+  const seconds = Math.round(getTotalFrames(script) / FPS);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 export interface VideoExportOptions {
