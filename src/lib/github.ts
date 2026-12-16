@@ -909,7 +909,8 @@ export async function fetchGitHubEvidence(
   if (missingCommitData && scannedRepos.size === 0 && !state.rateLimited) throw upstreamError();
   state.incomplete ||= missingCommitData;
 
-  for (const repo of reposToScan) {
+  // Scan discovered repos first, but credit duplicate SHAs to non-forks first.
+  for (const repo of candidateRepos) {
     const contributors = new Map<string, number>();
     for (const { sha, author, date } of commitsByRepo.get(repo.fullName) ?? []) {
       if (seenShas.has(sha)) continue;

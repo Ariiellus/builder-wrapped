@@ -314,6 +314,38 @@ describe("fetchGitHubEvidence", () => {
     expect(urls.some((url) => url.includes("/repos/elsewhere/solo"))).toBe(false);
   });
 
+  it("credits a duplicate commit to the owned upstream instead of a discovered fork", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const { pathname, searchParams } = new URL(String(input));
+      const duplicate = makeCommit("duplicate", "2025-05-02T00:00:00Z", "alice");
+      if (pathname === "/users/alice/repos") return jsonResponse([makeRepo("alice", "upstream")]);
+      if (pathname === "/users/bob/repos") return jsonResponse([]);
+      if (pathname === "/search/issues") {
+        return jsonResponse({ items: [{ repository_url: "https://api.github.com/repos/org/fork" }] });
+      }
+      if (pathname === "/repos/org/fork") return jsonResponse(makeRepo("org", "fork", { fork: true }));
+      if (pathname === "/repos/alice/upstream/commits") return jsonResponse([duplicate]);
+      if (pathname === "/repos/org/fork/commits") {
+        return jsonResponse(searchParams.get("author") === "alice"
+          ? [duplicate]
+          : [makeCommit("fork-only", "2025-05-02T00:00:00Z", "bob")]);
+      }
+      return jsonResponse(makeUser(pathname.split("/").at(-1)!));
+    });
+
+    const req = { usernames: ["alice", "bob"], year: 2025, language: "en" as const };
+    const evidence = await fetchGitHubEvidence(req, { fetchImpl });
+
+    const commitPaths = fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname)
+      .filter((path) => path.endsWith("/commits"));
+    expect(commitPaths).toEqual(["/repos/org/fork/commits", "/repos/org/fork/commits", "/repos/alice/upstream/commits"]);
+    expect(evidence.totalCommits).toBe(2);
+    expect(evidence.repos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fullName: "alice/upstream", commitsInYear: 1, commitsByContributor: { alice: 1 } }),
+      expect.objectContaining({ fullName: "org/fork", commitsInYear: 1, commitsByContributor: { bob: 1 } }),
+    ]));
+  });
+
   it("includes private repos when a user token is provided and marks them with isPrivate without caching", async () => {
     const seenHeaders: Array<HeadersInit | undefined> = [];
     const fetchMock = vi.fn(
