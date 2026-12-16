@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { StoryScript, WrappedApiResponse, WrappedRequest } from "@/lib/types";
 import { validateStoryScript } from "@/lib/validate";
 import { LoadingExperience } from "./LoadingExperience";
-import { MAX_USERNAMES, UsernameChips } from "./UsernameChips";
+import { MAX_USERNAMES, readUsernameChips, UsernameChips } from "./UsernameChips";
 
 type Language = "es" | "en";
 type LandingFormProps = {
@@ -70,9 +70,9 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
   useEffect(() => {
     function readQuery() {
       const query = new URLSearchParams(window.location.search);
-      const names = (query.get("users") || "").split(/[\s,;]+/).filter(Boolean).map((name) => name.replace(/^@(?=.)/, ""));
+      const names = readUsernameChips(query.get("users") || "");
       const selectedLanguage = query.get("lang") === "en" ? "en" : "es";
-      setUsernames(names.filter((name, index) => names.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index).slice(0, MAX_USERNAMES));
+      setUsernames(names);
       const selectedYear = query.get("year")?.trim();
       const parsedYear = selectedYear === undefined ? CURRENT_YEAR : /^\d{4}$/.test(selectedYear) ? Number(selectedYear) : NaN;
       setInputError(names.some((name) => !VALID_USERNAME.test(name))
@@ -118,8 +118,8 @@ export function LandingForm({ onComplete, onDemo, onImport, authSlot }: LandingF
       if (!VALID_USERNAME.test(token)) { setInputError(es ? "Revisa el username antes de continuar." : "Check the username before continuing."); inputRef.current?.focus(); return; }
       if (!names.some((name) => name.toLowerCase() === token.toLowerCase())) names.push(token);
     }
-    if (!names.length || names.length > MAX_USERNAMES) { setInputError(es ? "Añade entre 1 y 5 usernames de GitHub." : "Add between 1 and 5 GitHub usernames."); inputRef.current?.focus(); return; }
     if (names.some((name) => !VALID_USERNAME.test(name))) { setInputError(es ? "Quita los usuarios no válidos y vuelve a intentarlo." : "Remove invalid usernames and try again."); inputRef.current?.focus(); return; }
+    if (!names.length || names.length > MAX_USERNAMES) { setInputError(es ? "Añade entre 1 y 5 usernames de GitHub." : "Add between 1 and 5 GitHub usernames."); inputRef.current?.focus(); return; }
     if (year === undefined) { yearRef.current?.focus(); return; }
     setUsernames(names);
     setInputError("");
