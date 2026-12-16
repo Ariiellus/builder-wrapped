@@ -60,7 +60,7 @@ function exampleWithAllScenes(): StoryScript {
   return script;
 }
 
-function context(width = 1080, height = 1920) {
+function context(width = 1080, height = 1920, measure = (_text: string) => 50) {
   const operations = new Map<string, ReturnType<typeof vi.fn>>();
   const ctx = new Proxy(
     { canvas: { width, height } },
@@ -71,7 +71,9 @@ function context(width = 1080, height = 1920) {
         if (!operations.has(name))
           operations.set(
             name,
-            vi.fn(() => (name === "measureText" ? { width: 50 } : undefined)),
+            vi.fn((value: string) =>
+              name === "measureText" ? { width: measure(value) } : undefined,
+            ),
           );
         return operations.get(name);
       },
@@ -231,6 +233,27 @@ describe("Builder Wrapped renderer", () => {
     expect(surfaces).toBe(1);
     expect(putImageData).toHaveBeenCalledTimes(8);
     expect(rasterize).toHaveBeenCalledTimes(7);
+  });
+
+  it("ellipsizes joined GitHub display names that would otherwise be illegible", () => {
+    const script = structuredClone(EXAMPLE_SCRIPT);
+    script.creator = [
+      "Alex Demo",
+      "Jordan Example",
+      "Sam Example",
+      "Andrea Demo",
+      "Nico Example",
+    ].join(" + ");
+    const { ctx, calls } = context(
+      1080,
+      1920,
+      (text) => Array.from(text).length * 20,
+    );
+    renderSceneFrame(ctx, script, buildRenderScenes(script), 1, 120);
+    const text = calls("fillText").find(
+      (call) => call[1] === 164 && call[2] === 203,
+    )?.[0];
+    expect(text).toBe(script.creator.slice(0, 45) + "…");
   });
 });
 

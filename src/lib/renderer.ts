@@ -374,14 +374,26 @@ function buildRenderer(d: StoryScript, scenes: RenderScene[]) {
       size +
       "px " +
       (body ? '"DM Sans"' : '"Bricolage Grotesque"');
-    const w = c.measureText(String(s)).width,
-      scale = Math.min(1, max / Math.max(1, w));
-    if (w > 0 && scale * size < 29 && size >= 32)
-      throw Error("Shorten this line for legibility: " + s);
+    const legibleWidth = (max * size) / 29;
+    if (size >= 32 && c.measureText(s).width > legibleWidth) {
+      const chars = Array.from(s);
+      let low = 0,
+        high = chars.length - 1;
+      while (low < high) {
+        const mid = (low + high + 1) >>> 1;
+        if (
+          c.measureText(chars.slice(0, mid).join("") + "…").width <=
+          legibleWidth
+        )
+          low = mid;
+        else high = mid - 1;
+      }
+      s = chars.slice(0, low).join("").trimEnd() + "…";
+    }
     c.fillStyle = col;
     c.textAlign = align;
     c.textBaseline = "alphabetic";
-    c.fillText(String(s), x, y, max);
+    c.fillText(s, x, y, max);
   }
   function rise(
     s: string,
