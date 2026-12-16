@@ -39,12 +39,14 @@ export type GitHubErrorCode =
 export class GitHubApiError extends Error {
   readonly status: number;
   readonly code: GitHubErrorCode;
+  readonly retryAfter?: string;
 
-  constructor(message: string, status: number, code: GitHubErrorCode) {
+  constructor(message: string, status: number, code: GitHubErrorCode, retryAfter?: string) {
     super(message);
     this.name = "GitHubApiError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -231,6 +233,7 @@ async function runWithConcurrency<T>(
 interface GitHubClientState {
   rateLimited: boolean;
   rateLimitRemaining: number | null;
+  retryAfter?: string;
 }
 
 interface RequestResult<T> {
@@ -304,6 +307,14 @@ async function githubGet<T>(
 
   if (isRateLimit) {
     state.rateLimited = true;
+    const retryAfter = response.headers.get("retry-after");
+    const reset = response.headers.get("x-ratelimit-reset");
+    if (retryAfter) {
+      state.retryAfter = retryAfter;
+    } else if (reset && state.rateLimitRemaining === 0) {
+      const resetDate = new Date(Number(reset) * 1000);
+      if (Number.isFinite(resetDate.getTime())) state.retryAfter = resetDate.toUTCString();
+    }
     return { ok: false, status: response.status, data: null, rateLimited: true };
   }
 
@@ -436,6 +447,7 @@ export async function fetchGitHubEvidence(
         "GitHub API rate limit exceeded",
         429,
         "RATE_LIMITED",
+        state.retryAfter,
       );
     }
     if (!meRes.ok || !meRes.data?.login) {
@@ -491,6 +503,7 @@ export async function fetchGitHubEvidence(
         "GitHub API rate limit exceeded",
         429,
         "RATE_LIMITED",
+        state.retryAfter,
       );
     }
     throw new GitHubApiError(

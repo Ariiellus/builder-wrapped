@@ -109,7 +109,10 @@ async function handleWrappedRequest(
     if (error instanceof GitHubApiError) {
       return NextResponse.json(
         { error: error.message, code: error.code },
-        { status: error.status, headers: authHeaders },
+        {
+          status: error.status,
+          headers: error.retryAfter ? { ...authHeaders, "Retry-After": error.retryAfter } : authHeaders,
+        },
       );
     }
     return NextResponse.json(
