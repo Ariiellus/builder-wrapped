@@ -252,6 +252,8 @@ interface GitHubClientState {
   rateLimitRemaining: number | null;
   retryAfter?: string;
   incomplete: boolean;
+  rateLimitResetAt?: number;
+  now: () => number;
 }
 
 interface RequestResult<T> {
@@ -285,11 +287,7 @@ async function githubGet<T>(
       cache: "no-store",
     });
   } catch {
-    throw new GitHubApiError(
-      "Failed to reach GitHub API",
-      502,
-      "UPSTREAM_ERROR",
-    );
+    return { ok: false, status: 502, data: null, rateLimited: false };
   }
 
   const remainingHeader = response.headers.get("x-ratelimit-remaining");
@@ -300,11 +298,22 @@ async function githubGet<T>(
       if (parsedRemaining <= 0) {
         state.rateLimited = true;
       }
+      if (parsedRemaining <= 2) {
+        const reset = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+        if (reset > state.now() && Number.isFinite(new Date(reset).getTime())) {
+          state.rateLimitResetAt = Math.max(state.rateLimitResetAt ?? 0, reset);
+        }
+      }
     }
   }
 
   if (response.ok) {
-    const data = (await response.json()) as T;
+    let data: T;
+    try {
+      data = (await response.json()) as T;
+    } catch {
+      return { ok: false, status: 502, data: null, rateLimited: false };
+    }
     return {
       ok: true, status: response.status, data, rateLimited: false,
       hasNextPage: /rel="next"/i.test(response.headers.get("link") ?? ""),
@@ -324,18 +333,14 @@ async function githubGet<T>(
   const isRateLimit =
     response.status === 429 ||
     (response.status === 403 &&
-      (state.rateLimitRemaining === 0 ||
+      (remainingHeader === "0" || response.headers.has("retry-after") ||
         /rate limit/i.test(bodyMessage)));
 
   if (isRateLimit) {
     state.rateLimited = true;
     const retryAfter = response.headers.get("retry-after");
-    const reset = response.headers.get("x-ratelimit-reset");
     if (retryAfter) {
       state.retryAfter = retryAfter;
-    } else if (reset && state.rateLimitRemaining === 0) {
-      const resetDate = new Date(Number(reset) * 1000);
-      if (Number.isFinite(resetDate.getTime())) state.retryAfter = resetDate.toUTCString();
     }
     return { ok: false, status: response.status, data: null, rateLimited: true };
   }
@@ -417,8 +422,8 @@ function buildCoverageNote(params: {
 
   if (incomplete) {
     parts.push(language === "en"
-      ? "Some GitHub activity could not be scanned."
-      : "No se pudo consultar toda la actividad de GitHub.");
+      ? "GitHub couldn’t load some activity. These numbers may be incomplete."
+      : "GitHub no pudo cargar parte de la actividad. Estas cifras pueden estar incompletas.");
   }
 
   return parts.length > 0 ? parts.join(" ") : undefined;
@@ -489,7 +494,23 @@ export async function fetchGitHubEvidence(
     rateLimited: false,
     rateLimitRemaining: null,
     incomplete: false,
+    now: nowFn,
   };
+  const rateLimitError = () => new GitHubApiError(
+    "GitHub API rate limit exceeded",
+    429,
+    "RATE_LIMITED",
+    state.retryAfter ?? (state.rateLimitResetAt === undefined
+      ? undefined
+      : new Date(state.rateLimitResetAt).toUTCString()),
+  );
+  const upstreamError = () => new GitHubApiError(
+    req.language === "en"
+      ? "GitHub couldn’t provide the data for your Wrapped. Your inputs are safe; please try again in a moment."
+      : "GitHub no pudo proporcionar los datos de tu Wrapped. Conservamos tus datos; vuelve a intentarlo en un momento.",
+    502,
+    "UPSTREAM_ERROR",
+  );
 
   // 1. Resolve authenticated user when a user-supplied token is present
   let authUser: GitHubUserProfile | null = null;
@@ -508,15 +529,10 @@ export async function fetchGitHubEvidence(
       );
     }
     if (meRes.rateLimited) {
-      throw new GitHubApiError(
-        "GitHub API rate limit exceeded",
-        429,
-        "RATE_LIMITED",
-        state.retryAfter,
-      );
+      throw rateLimitError();
     }
     if (!meRes.ok || !meRes.data?.login) {
-      throw new GitHubApiError("Could not verify GitHub account", 502, "UPSTREAM_ERROR");
+      throw upstreamError();
     }
     authUser = mapUserProfile(meRes.data);
     if (usernames.length === 0) usernames = [authUser.login];
@@ -573,13 +589,9 @@ export async function fetchGitHubEvidence(
 
   if (users.length === 0) {
     if (state.rateLimited) {
-      throw new GitHubApiError(
-        "GitHub API rate limit exceeded",
-        429,
-        "RATE_LIMITED",
-        state.retryAfter,
-      );
+      throw rateLimitError();
     }
+    if (state.incomplete) throw upstreamError();
     if (organizationUsers.length > 0) {
       throw new GitHubApiError(
         organizationUsers.map((login) => organizationNotice(login, req.language)).join(" "),
@@ -598,6 +610,7 @@ export async function fetchGitHubEvidence(
 
   // 3. Fetch repositories and deduplicate shared repos by full_name (case-insensitive)
   const repoMap = new Map<string, { raw: RawGitHubRepo; isPrivate: boolean }>();
+  let sawRepoInventory = false;
   const maxRepoPages = expandedBudget ? 3 : 2;
   let limitedRepoInventory = false;
 
@@ -627,6 +640,7 @@ export async function fetchGitHubEvidence(
         if (!res.rateLimited) state.incomplete = true;
         break;
       }
+      sawRepoInventory = true;
 
       for (const raw of res.data) {
         if (!raw?.full_name) continue;
@@ -653,6 +667,11 @@ export async function fetchGitHubEvidence(
       }
     }
   });
+
+  if (!sawRepoInventory) {
+    if (state.rateLimited) throw rateLimitError();
+    if (state.incomplete) throw upstreamError();
+  }
 
   const repoEntries: GitHubRepoSummary[] = [];
 
@@ -715,6 +734,8 @@ export async function fetchGitHubEvidence(
   const activeDays = new Set<string>();
   const globalMonthly = createEmptyMonthlyCounts();
   let truncatedCommitRepos = 0;
+  let scannedRepoCount = 0;
+  let missingCommitData = false;
 
   // 5. Fetch yearly/monthly commit activity per candidate repository
   await runWithConcurrency(reposToScan, CONCURRENCY_LIMIT, async (repo) => {
@@ -746,11 +767,15 @@ export async function fetchGitHubEvidence(
         state,
       );
 
-      // 409 = empty repository, 404/403 = inaccessible repo
-      if (!res.ok || !Array.isArray(res.data)) {
-        if (!res.rateLimited && res.status !== 409) state.incomplete = true;
+      if (res.status === 409 && !res.rateLimited) {
+        if (page === 1) scannedRepoCount += 1;
         break;
       }
+      if (!res.ok || !Array.isArray(res.data)) {
+        if (!res.rateLimited) missingCommitData = true;
+        break;
+      }
+      if (page === 1) scannedRepoCount += 1;
 
       for (const item of res.data) {
         if (!item?.sha) continue;
@@ -796,6 +821,9 @@ export async function fetchGitHubEvidence(
     }
   });
 
+  if (missingCommitData && scannedRepoCount === 0 && !state.rateLimited) throw upstreamError();
+  state.incomplete ||= missingCommitData;
+
   // 6. Aggregate languages & sort repos
   const repos = repoEntries;
   repos.sort((a, b) => {
@@ -839,7 +867,7 @@ export async function fetchGitHubEvidence(
     limitedRepoInventory,
     skippedCandidateRepos,
     truncatedCommitRepos,
-    scannedRepoCount: reposToScan.length,
+    scannedRepoCount,
     incomplete: state.incomplete,
   });
 
@@ -857,6 +885,7 @@ export async function fetchGitHubEvidence(
     languageBreakdown,
     activeDaysEstimate: activeDays.size,
     rateLimited: state.rateLimited,
+    ...(state.incomplete ? { upstreamIncomplete: true } : {}),
     ...(authUser && privateRepoCount > 0 ? { privateActivityLogin: authUser.login } : {}),
     ...(userCoverage ? { coverageNote: userCoverage } : {}),
   };

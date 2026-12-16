@@ -608,6 +608,59 @@ describe("/api/wrapped route", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "4102444800" }, "Fri, 01 Jan 2100 00:00:00 GMT"],
+    [429, { "retry-after": "Fri, 01 Jan 2100 00:00:10 GMT" }, "Fri, 01 Jan 2100 00:00:10 GMT"],
+  ] as const)("returns a retry time when GitHub responds with %i", async (status, headers, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ message: "Rate limit exceeded" }, status, headers)));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe(expected);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(await res.json()).toMatchObject({ code: "RATE_LIMITED" });
+  });
+
+  it("preserves the reset time when a successful profile response uses the last request", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(makeUser("alice"), 200, {
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": "4102444800",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("Fri, 01 Jan 2100 00:00:00 GMT");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["profile", "repositories", "commits"])("reports a GitHub %s failure rather than inventing missing activity", async (stage) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice") && stage !== "profile") return jsonResponse(makeUser("alice"));
+      if (url.includes("/users/alice/repos") && stage !== "repositories") return jsonResponse([makeRepo("alice", "alpha")]);
+      return jsonResponse({ message: "Service unavailable" }, 503);
+    }));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      code: "UPSTREAM_ERROR",
+      error: expect.stringContaining("please try again"),
+    });
+  });
+
+  it("warns about incomplete commit data and does not cache it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/users/alice")) return jsonResponse(makeUser("alice"));
+      if (url.includes("/users/alice/repos")) return jsonResponse([makeRepo("alice", "alpha"), makeRepo("alice", "beta")]);
+      if (url.includes("/repos/alice/alpha/commits")) return jsonResponse([]);
+      return jsonResponse({ message: "Service unavailable" }, 503);
+    }));
+    const res = await GET(new Request("http://localhost/api/wrapped?users=alice&year=2025&lang=en"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const { script, warnings } = await res.json();
+    expect(warnings).toContain("GitHub couldn’t load some activity. These numbers may be incomplete.");
+    expect(script.scenes[0].headline).toBe("Commit history is incomplete");
+  });
+
   it("returns 400 on invalid JSON or missing usernames without token", async () => {
     const badJsonReq = new Request("http://localhost/api/wrapped", {
       method: "POST",
